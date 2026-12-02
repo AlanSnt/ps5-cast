@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -201,11 +202,11 @@ func (c *calibrator) isRunning() bool {
 	return c.running
 }
 
-func connectedCalibrator(t *testing.T, c *calibrator) {
+func connectedCalibrator(t *testing.T, c *calibrator, apply func(context.Context, syncDelay) error) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	go c.connected(ctx, &obsClient{closed: make(chan struct{})})
+	go c.connected(ctx, &obsClient{closed: make(chan struct{})}, apply)
 	deadline := time.Now().Add(5 * time.Second)
 	for !c.hasOBS() {
 		if time.Now().After(deadline) {
@@ -220,7 +221,7 @@ func connectedCalibrator(t *testing.T, c *calibrator) {
 
 func TestCalibrationSavesTheMeasuredLatency(t *testing.T) {
 	c, dir := fastCalibration(t, func(context.Context, *obsClient) (time.Duration, error) { return 790 * time.Millisecond, nil })
-	connectedCalibrator(t, c)
+	connectedCalibrator(t, c, nil)
 
 	status := waitFor(t, c, "done")
 	if status.LatencyMs != 790 {
@@ -239,7 +240,7 @@ func TestCalibrationFailureKeepsTheSavedLatency(t *testing.T) {
 	if err := saveLatency(dir, 650*time.Millisecond, time.Second); err != nil {
 		t.Fatal(err)
 	}
-	connectedCalibrator(t, c)
+	connectedCalibrator(t, c, nil)
 
 	status := waitFor(t, c, "failed")
 	if status.Message != errNoClapFromPS5.Error() {
@@ -260,7 +261,7 @@ func TestCalibrationNeedsOBSAndRunsOnce(t *testing.T) {
 		t.Errorf("without OBS: status = %+v, want the reason shown", status)
 	}
 
-	connectedCalibrator(t, c)
+	connectedCalibrator(t, c, nil)
 	if err := c.start(); err != errCalibrationRunning {
 		t.Errorf("while running: error = %v, want %v", err, errCalibrationRunning)
 	}
@@ -395,8 +396,7 @@ func TestCalibrationAppliesItsResult(t *testing.T) {
 	} {
 		c, _ := fastCalibration(t, func(context.Context, *obsClient) (time.Duration, error) { return tc.measure, tc.err })
 		applied := make(chan int64, 1)
-		c.apply = func(_ context.Context, _ *obsClient, delay syncDelay) { applied <- delay.Ms }
-		connectedCalibrator(t, c)
+		connectedCalibrator(t, c, func(_ context.Context, delay syncDelay) error { applied <- delay.Ms; return nil })
 		waitFor(t, c, map[bool]string{true: "done", false: "failed"}[tc.err == nil])
 
 		var got []int64
@@ -408,5 +408,15 @@ func TestCalibrationAppliesItsResult(t *testing.T) {
 		if !slices.Equal(got, tc.want) {
 			t.Errorf("%s: applied %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+// When OBS refuses part of the new delay, the page says so.
+func TestCalibrationSaysWhenOBSRefusedTheDelay(t *testing.T) {
+	c, _ := fastCalibration(t, func(context.Context, *obsClient) (time.Duration, error) { return time.Second, nil })
+	connectedCalibrator(t, c, func(context.Context, syncDelay) error { return errors.New("Mic/Aux refused") })
+
+	if status := waitFor(t, c, "done"); !strings.Contains(status.Message, "Mic/Aux refused") {
+		t.Errorf("message = %q, want OBS's refusal", status.Message)
 	}
 }

@@ -97,7 +97,7 @@ func main() {
 	}
 
 	configDir, _ := os.UserConfigDir() // OBS's settings and the saved latency; none: defaults, nothing saved
-	calib := &calibrator{configDir: configDir, apply: syncOBS}
+	calib := &calibrator{configDir: configDir}
 	var localURL, lanURL string
 	if *httpAddr != "" {
 		httpSrv, bound, err := StartHTTP(*httpAddr, sink, *streamBuf, calib)
@@ -109,22 +109,19 @@ func main() {
 	}
 
 	fmt.Print(banner(ip, playerName, localURL, lanURL, *obsFlag != "off"))
+	obsDone := make(chan struct{})
 	if *obsFlag != "off" {
 		obs := func() obsTarget { return findOBS(*obsFlag, configDir, os.Getenv("PS5CAST_OBS_PASSWORD")) }
 		streamURL := obsStreamURL(*obsFlag, localURL, lanURL)
 		if streamURL != "" {
 			calib.streamBuffer = *streamBuf // OBS reads the PS5 through /stream.flv
 		}
-		go watchOBS(ctx, obs, func(ctx context.Context, client *obsClient) {
-			if streamURL == "" {
-				log.Print("OBS: it cannot reach the web server (-http off, or on loopback only while OBS is on another PC), so ps5cast cannot give it the stream")
-			} else if err := setUpPS5Source(ctx, client, streamURL); err != nil {
-				log.Printf("OBS: cannot set up the PS5 source: %v", err)
-			} else {
-				syncOBS(ctx, client, calib.syncDelay())
-			}
-			calib.connected(ctx, client)
-		})
+		go func() {
+			defer close(obsDone)
+			watchOBS(ctx, obs, func(ctx context.Context, client *obsClient) { useOBS(ctx, client, streamURL, calib) })
+		}()
+	} else {
+		close(obsDone)
 	}
 	go announceNewerVersion(ctx, version, *verbose)
 	go debug.measure(ctx, sink, &machine{nic: nic})
@@ -143,6 +140,32 @@ func main() {
 
 	<-ctx.Done()
 	log.Println("shutting down…")
+	select { // OBS gets its own delays back
+	case <-obsDone:
+	case <-time.After(3 * time.Second):
+	}
+}
+
+// useOBS sets OBS up for the PS5 for as long as ctx lasts, then puts its
+// microphones and webcams back as they were.
+func useOBS(ctx context.Context, client *obsClient, streamURL string, calib *calibrator) {
+	sync := newOBSSync(client)
+	apply := func(ctx context.Context, delay syncDelay) error { return syncOBS(ctx, sync, delay) }
+	go calib.connected(ctx, client, apply) // calibrating works at once
+
+	if streamURL == "" {
+		log.Print("OBS: it cannot reach the web server (-http off, or on loopback only while OBS is on another PC), so ps5cast cannot give it the stream")
+	} else if err := setUpPS5Source(ctx, client, streamURL); err != nil {
+		log.Printf("OBS: cannot set up the PS5 source: %v", err)
+	}
+	apply(ctx, calib.syncDelay())
+
+	<-ctx.Done()
+	undoCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if sync.undo(undoCtx) == nil { // fails when OBS itself went away: nothing to undo then
+		log.Print("OBS: microphones and webcams back to their own delays")
+	}
 }
 
 // banner is the startup message. playerName is "" without a local player,

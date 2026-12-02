@@ -47,7 +47,7 @@ function show(s) {
     idle: '',
     countdown: `Clap in ${s.secondsLeft}…`,
     listening: 'Clap now: 3 times, 2 seconds apart',
-    done: `The PS5 reaches OBS ${s.latencyMs} ms after your microphone. Saved.`,
+    done: `The PS5 reaches OBS ${s.latencyMs} ms after your microphone. Saved and applied in OBS.${s.message ? ' But ' + s.message : ''}`,
     failed: `Calibration failed: ${s.message}`,
   }[s.state] ?? '';
 }
