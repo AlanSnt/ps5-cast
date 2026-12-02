@@ -384,3 +384,61 @@ func TestStreamReaderGetsItsBufferWhenTheStreamEnds(t *testing.T) {
 		t.Errorf("the reader got %d bytes, want the header and the frame (%d bytes)", got.Len(), want.Len())
 	}
 }
+
+// When the PS5's timestamps go back (an encoder restart, or a lone frame far
+// ahead before they resume), the old fastest trip means nothing anymore: the
+// schedule starts again from the frame after the jump, instead of sending
+// every frame at once, unbuffered, until that trip is forgotten.
+func TestStreamReaderStartsAgainWhenTimestampsGoBack(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		jumps []uint32 // timestamps sent at 21 s, 20 ms apart
+	}{
+		{"back to zero", []uint32{0}},
+		{"a lone frame far ahead", []uint32{60000, 21020}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sink, reader, clock := streamReader(t, time.Second)
+			readAll(reader)
+			start := clock.at
+			sink.Write(tagVideo, 0, picture(true, 1))
+			clock.at = start.Add(20 * time.Second)
+			sink.Write(tagVideo, 20000, picture(false, 2))
+			clock.at = start.Add(21 * time.Second)
+			readAll(reader)
+
+			for _, ts := range tc.jumps {
+				sink.Write(tagVideo, ts, picture(false, 3))
+				clock.advance(20 * time.Millisecond)
+			}
+			arrival := clock.at.Add(-20 * time.Millisecond)
+
+			clock.at = arrival.Add(time.Second - time.Millisecond)
+			if got := readAll(reader); len(got) > len(tc.jumps)-1 {
+				t.Fatalf("after the jump, frames went out unbuffered: %v", got)
+			}
+			clock.at = arrival.Add(time.Second)
+			if got := readAll(reader); len(got) != 1 {
+				t.Fatalf("the frame after the jump did not go out a buffer after it arrived: %v", got)
+			}
+		})
+	}
+}
+
+// OBS frozen, or its source hidden: the reader stops reading and is
+// disconnected once its queue is full. The console must say so.
+func TestReaderDisconnectedForNotReadingIsReported(t *testing.T) {
+	sink := liveSink(t)
+	sink.AddClient("OBS", time.Second)
+	logged := consoleDuring(t)
+
+	frame := make([]byte, 1<<20)
+	frame[0] = 0x27
+	for ts := uint32(0); ts < 40; ts++ {
+		sink.Write(tagVideo, ts, append([]byte{0x17, 1, 0, 0, 0}, frame...))
+	}
+
+	if got := strings.Count(logged.String(), "OBS stopped reading the stream: disconnected"); got != 1 {
+		t.Errorf("the disconnection was logged %d times, want once:\n%s", got, logged.String())
+	}
+}

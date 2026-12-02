@@ -109,7 +109,7 @@ func TestQueueDescribesWhatTheReaderHasNotRead(t *testing.T) {
 		}
 	}
 
-	want := `"the player" waiting=400ms/0KB sent=1400ms dropped=0ms state=not started`
+	want := `"the player" waiting=400ms/0KB sent=1400ms dropped=0ms delay=0ms state=not started`
 	if got := queue.describe(); got != want {
 		t.Errorf("report = %q, want %q", got, want)
 	}
@@ -118,7 +118,7 @@ func TestQueueDescribesWhatTheReaderHasNotRead(t *testing.T) {
 	queue.writeTag(flvTag{tagVideo, 3000, picture(true, 3)})
 	queue.writeTag(flvTag{tagVideo, 4000, picture(true, 4)})
 
-	want = `"the player" waiting=0ms/0KB sent=3000ms dropped=1000ms state=behind`
+	want = `"the player" waiting=0ms/0KB sent=3000ms dropped=1000ms delay=0ms state=behind`
 	if got := queue.describe(); got != want {
 		t.Errorf("report after a drop = %q, want %q", got, want)
 	}

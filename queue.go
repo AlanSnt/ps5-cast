@@ -25,6 +25,10 @@ const (
 	// paced reader. The PS5's clock and the PC's drift apart slowly: forgetting
 	// old trips lets the schedule follow them.
 	tripWindow = 30 * time.Second
+	// timestampsBack is how far back the PS5's timestamps may go before a
+	// paced reader takes it as a jump: sound and pictures interleave a few
+	// milliseconds out of order, an encoder restart goes back seconds.
+	timestampsBack = 1000 // milliseconds
 )
 
 // readerState is what the queue knows of its reader, to tell the console once.
@@ -129,20 +133,28 @@ func (q *liveQueue) dueTime(tag flvTag) time.Time {
 	}
 	now := q.clock()
 	sinceStart := time.Duration(tag.ts) * time.Millisecond
-	start := q.trips.earliestStart(now.Add(-sinceStart), now)
+	start := q.trips.earliestStart(tag.ts, now)
 	return start.Add(sinceStart + q.delay)
 }
 
 // fastestTrip remembers, over the last one or two tripWindows, the earliest
 // moment the stream could have started: when the frame with the fastest trip
 // was sent, minus its timestamp. Frames slowed down by the network give later
-// moments, which are ignored.
+// moments, which are ignored. When the timestamps go back, the old trips no
+// longer compare with the new ones: they are forgotten.
 type fastestTrip struct {
 	since             time.Time // when the current window began
 	current, previous time.Time // zero: no frame in that window
+	newest            uint32    // latest timestamp seen
 }
 
-func (f *fastestTrip) earliestStart(start, now time.Time) time.Time {
+// earliestStart takes in a frame with timestamp ts that arrived at now.
+func (f *fastestTrip) earliestStart(ts uint32, now time.Time) time.Time {
+	if ts+timestampsBack < f.newest {
+		*f = fastestTrip{}
+	}
+	f.newest = max(f.newest, ts)
+	start := now.Add(-time.Duration(ts) * time.Millisecond)
 	if now.Sub(f.since) >= tripWindow {
 		f.since, f.previous, f.current = now, f.current, time.Time{}
 	}
@@ -203,8 +215,8 @@ func (q *liveQueue) describe() string {
 	if oldest := slices.IndexFunc(q.tags, queuedTag.isFrame); oldest >= 0 {
 		waiting = msSince(q.tags[oldest].ts, q.newest)
 	}
-	return fmt.Sprintf("%q waiting=%dms/%dKB sent=%dms dropped=%dms state=%s",
-		q.reader, waiting, q.bytes>>10, q.newest, q.dropped, q.state)
+	return fmt.Sprintf("%q waiting=%dms/%dKB sent=%dms dropped=%dms delay=%dms state=%s",
+		q.reader, waiting, q.bytes>>10, q.newest, q.dropped, q.delay.Milliseconds(), q.state)
 }
 
 func (t queuedTag) isFrame() bool { return !t.isConfig() }
@@ -249,8 +261,8 @@ func (q *liveQueue) copyTo(w io.Writer, stop <-chan struct{}) error {
 		if done == nil && !waiting {
 			return stream.Flush()
 		}
-		var due <-chan time.Time // nil: nothing waits, the next tag wakes it up
-		if waiting {
+		var due <-chan time.Time // nil: the next tag wakes it up
+		if waiting && q.delay > 0 {
 			due = time.After(wait)
 		}
 		select {
