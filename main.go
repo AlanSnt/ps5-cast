@@ -24,6 +24,10 @@ import (
 	"time"
 )
 
+// maxStreamBuffer keeps what a /stream.flv viewer holds under maxQueueBytes,
+// even at the highest bitrate the PS5 sends.
+const maxStreamBuffer = 10 * time.Second
+
 // version is replaced by the git tag in release builds (-X main.version).
 var version = "dev"
 
@@ -43,8 +47,8 @@ func main() {
 	)
 	flag.Parse()
 	log.SetFlags(log.Ltime)
-	if *streamBuf <= 0 {
-		log.Fatalf("-stream-buffer must be more than 0, got %s", *streamBuf)
+	if *streamBuf <= 0 || *streamBuf > maxStreamBuffer {
+		log.Fatalf("-stream-buffer must be more than 0 and at most %s, got %s", maxStreamBuffer, *streamBuf)
 	}
 
 	ip, err := localIP(*ipFlag)
