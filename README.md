@@ -63,7 +63,7 @@ Web page: click = enable sound (the browser starts muted), **f** fullscreen, **m
 Console: **Enter** restarts the mpv window, **d** then Enter turns the [debug log](#debug-log) on or off, **Ctrl+C** quits.
 
 ### OBS / VLC
-- OBS: once connected (see [below](#connection-to-obs)), ps5cast adds a **"PS5 (ps5cast)"** Media Source to the current scene, reading `/stream.flv`. Move it, resize it, put it in other scenes: at every connection ps5cast only points it at the stream again and sets the few settings that keep its latency steady (no network buffering, reconnect after 1 s, never restarted or closed when the scene changes); it never adds it twice. Without the connection, add it by hand: Sources → **Media Source** → uncheck "Local File" → Input: `http://<pc-ip>:8080/stream.flv`.
+- OBS: once connected (see [below](#connection-to-obs)), ps5cast adds a **"PS5 (ps5cast)"** Media Source to the current scene, reading `/stream.flv`. In Studio Mode it goes to the preview scene, not on air. Move it, resize it, put it in other scenes, change its other settings: at every connection ps5cast only points it at the stream again and sets the few settings that keep its latency steady (no network buffering, reconnect after 1 s, never restarted or closed when the scene changes); it never adds it twice. Deleted, it comes back at the next connection: pass `-obs off` to keep your own source instead. Without the connection, add it by hand: Sources → **Media Source** → uncheck "Local File" → Input: `http://<pc-ip>:8080/stream.flv`.
 - VLC: Media → Open Network Stream → `http://<pc-ip>:8080/live.flv`.
 
 The two addresses carry the same stream, sent two ways:
@@ -143,7 +143,8 @@ The page in the browser does not report its own playback: with it, the `reader` 
 - **"attempts a TLS connection on :443" message**: the PS5 is trying RTMPS (encrypted), which cannot be intercepted. The domain logged just before must not be redirected: pass `-spoof` with the list of domains without that one.
 - **"… stopped reading the stream: disconnected" message**: a viewer (often OBS) took nothing while 32 MB of stream piled up: OBS frozen, or its source hidden with "Close file when inactive". It reconnects on its own once it reads again.
 - **"OBS not reachable at …" message**: OBS is closed, or its WebSocket server is off (Tools → WebSocket Server Settings). ps5cast keeps trying every 5 seconds without repeating the message; pass `-obs off` if you do not use OBS.
-- **"OBS: cannot set up the PS5 source" message**: OBS refused to create or update the source; the reason follows. A source of another kind named "PS5 (ps5cast)" is one: rename it.
+- **"OBS: cannot set up the PS5 source" message**: OBS refused to create or update the source; the reason follows. "OBS already has a … named" means another kind of source took the name "PS5 (ps5cast)": rename it.
+- **"OBS: it cannot reach the web server" message**: OBS is on another PC while the web page is off (`-http ""`) or listens on loopback only (`-http 127.0.0.1:…`): start ps5cast with `-http :8080`.
 - **"OBS … refused the password" message**: set `PS5CAST_OBS_PASSWORD` to the password shown in OBS → Tools → WebSocket Server Settings → Show Connect Info.
 - **"host not allowed" (403) on the web page or in OBS**: open it with `localhost` or the PC's IP address. The console prints the refused name. A machine name such as `my-pc.local` is refused on purpose: it is what stops another website from reading the stream through DNS rebinding.
 - **Nothing at all**: check the PC's firewall (inbound ports 53 UDP/TCP and 1935 TCP; private profile on Windows).

@@ -71,7 +71,7 @@ func (obs *fakeOBS) serve(ws *websocket.Conn) {
 		answer, code := obs.respond(request)
 		status := map[string]any{"result": code == 100, "code": code}
 		if code != 100 {
-			status["comment"] = "unknown request"
+			status["comment"] = map[int]string{204: "unknown request", 400: "invalid", 600: "not found"}[code]
 		}
 		send(ws, opResponse, map[string]any{
 			"requestType": request.RequestType, "requestId": request.RequestID,

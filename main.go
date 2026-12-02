@@ -111,11 +111,9 @@ func main() {
 		configDir, _ := os.UserConfigDir() // where OBS keeps its settings; none: the defaults
 		obs := func() obsTarget { return findOBS(*obsFlag, configDir, os.Getenv("PS5CAST_OBS_PASSWORD")) }
 		streamURL := obsStreamURL(*obsFlag, localURL, lanURL)
-		if streamURL == "" {
-			log.Print("OBS: -http is off, so ps5cast cannot give OBS the stream")
-		}
 		go watchOBS(ctx, obs, func(ctx context.Context, client *obsClient) {
 			if streamURL == "" {
+				log.Print("OBS: it cannot reach the web server (-http off, or on loopback only while OBS is on another PC), so ps5cast cannot give it the stream")
 				return
 			}
 			if err := setUpPS5Source(ctx, client, streamURL); err != nil {

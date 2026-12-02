@@ -1,14 +1,18 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"reflect"
+	"strings"
 	"testing"
 )
 
 // fakeScenes is the part of OBS the PS5 source touches: inputs and the scene
 // they were created in.
 type fakeScenes struct {
+	studio  bool                      // studio mode on: preview differs from program
+	kinds   map[string]string         // name → inputKind, ffmpeg_source when unset
 	current map[string]any            // GetCurrentProgramScene's answer
 	inputs  map[string]map[string]any // name → settings
 	sceneOf map[string]string         // name → scene it was created in
@@ -20,6 +24,20 @@ func (f *fakeScenes) handle(request obsRequest) (any, int) {
 	switch request.RequestType {
 	case "GetCurrentProgramScene":
 		return f.current, 100
+	case "GetStudioModeEnabled":
+		return map[string]any{"studioModeEnabled": f.studio}, 100
+	case "GetCurrentPreviewScene":
+		if !f.studio {
+			return nil, 506 // StudioModeNotActive
+		}
+		return map[string]any{"sceneName": "Preview", "currentPreviewSceneName": "Preview"}, 100
+	case "GetInputSettings":
+		name := data["inputName"].(string)
+		settings, found := f.inputs[name]
+		if !found {
+			return nil, obsResourceNotFound
+		}
+		return map[string]any{"inputSettings": settings, "inputKind": cmp.Or(f.kinds[name], "ffmpeg_source")}, 100
 	case "SetInputSettings":
 		name := data["inputName"].(string)
 		settings, found := f.inputs[name]
@@ -49,7 +67,7 @@ func (f *fakeScenes) handle(request obsRequest) (any, int) {
 func scenesClient(t *testing.T, scenes *fakeScenes) *obsClient {
 	t.Helper()
 	if scenes.inputs == nil {
-		scenes.inputs, scenes.sceneOf = map[string]map[string]any{}, map[string]string{}
+		scenes.inputs, scenes.sceneOf, scenes.kinds = map[string]map[string]any{}, map[string]string{}, map[string]string{}
 	}
 	client, err := dialOBS(context.Background(), startFakeOBS(t, &fakeOBS{handle: scenes.handle}), "")
 	if err != nil {
@@ -68,7 +86,6 @@ func wantSourceSettings(t *testing.T, got map[string]any) {
 		"input":               testStreamURL,
 		"reconnect_delay_sec": float64(1),
 		"buffering_mb":        float64(0),
-		"hw_decode":           true,
 		"restart_on_activate": false,
 		"close_when_inactive": false,
 	}
@@ -91,6 +108,22 @@ func TestPS5SourceIsCreatedInTheCurrentScene(t *testing.T) {
 		t.Fatalf("the source was created in %q, want the current scene", scenes.sceneOf[obsSourceName])
 	}
 	wantSourceSettings(t, scenes.inputs[obsSourceName])
+	if scenes.inputs[obsSourceName]["hw_decode"] != true {
+		t.Error("a new source does not decode on the GPU")
+	}
+}
+
+// In Studio Mode, the program scene is on air: the source goes to the preview.
+func TestPS5SourceGoesToThePreviewInStudioMode(t *testing.T) {
+	scenes := &fakeScenes{studio: true, current: map[string]any{"sceneName": "Live"}}
+	client := scenesClient(t, scenes)
+
+	if err := setUpPS5Source(context.Background(), client, testStreamURL); err != nil {
+		t.Fatal(err)
+	}
+	if scenes.sceneOf[obsSourceName] != "Preview" {
+		t.Errorf("the source was created in %q, want the preview scene", scenes.sceneOf[obsSourceName])
+	}
 }
 
 // Older obs-websocket versions only give the scene's name under its old key.
@@ -111,7 +144,7 @@ func TestPS5SourceWithAnOlderOBS(t *testing.T) {
 func TestPS5SourceIsUpdatedNotDuplicated(t *testing.T) {
 	scenes := &fakeScenes{current: map[string]any{"sceneName": "Gaming"}}
 	client := scenesClient(t, scenes)
-	scenes.inputs[obsSourceName] = map[string]any{"input": "http://old:8080/live.flv", "color_range": float64(2)}
+	scenes.inputs[obsSourceName] = map[string]any{"input": "http://old:8080/live.flv", "color_range": float64(2), "hw_decode": false}
 
 	for range 2 {
 		if err := setUpPS5Source(context.Background(), client, testStreamURL); err != nil {
@@ -123,8 +156,8 @@ func TestPS5SourceIsUpdatedNotDuplicated(t *testing.T) {
 		t.Errorf("the source was created %d times, want 0", scenes.creates)
 	}
 	wantSourceSettings(t, scenes.inputs[obsSourceName])
-	if scenes.inputs[obsSourceName]["color_range"] != float64(2) {
-		t.Error("the user's own setting was reset")
+	if scenes.inputs[obsSourceName]["color_range"] != float64(2) || scenes.inputs[obsSourceName]["hw_decode"] != false {
+		t.Errorf("the user's own settings were changed: %v", scenes.inputs[obsSourceName])
 	}
 }
 
@@ -137,28 +170,20 @@ func TestPS5SourceReportsOBSErrors(t *testing.T) {
 	}
 }
 
-// Only a missing source is created: another failure (the input exists but is
-// not a media source, say) is reported, and nothing is created.
-func TestPS5SourceIsNotCreatedOnAnotherFailure(t *testing.T) {
-	scenes := &fakeScenes{current: map[string]any{"sceneName": "Gaming"}, inputs: map[string]map[string]any{}, sceneOf: map[string]string{}}
-	handle := scenes.handle
-	fail := &fakeOBS{handle: func(request obsRequest) (any, int) {
-		if request.RequestType == "SetInputSettings" {
-			return nil, 400
-		}
-		return handle(request)
-	}}
-	client, err := dialOBS(context.Background(), startFakeOBS(t, fail), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer client.Close()
+// A source of another kind already has the name: it is reported and left
+// alone, since OBS would take Media Source settings into it without a word.
+func TestPS5SourceOfAnotherKindIsReported(t *testing.T) {
+	scenes := &fakeScenes{current: map[string]any{"sceneName": "Gaming"}}
+	client := scenesClient(t, scenes)
+	scenes.inputs[obsSourceName] = map[string]any{"url": "https://example.com"}
+	scenes.kinds[obsSourceName] = "browser_source"
 
-	if err := setUpPS5Source(context.Background(), client, testStreamURL); err == nil {
-		t.Error("no error when OBS refused the settings")
+	err := setUpPS5Source(context.Background(), client, testStreamURL)
+	if err == nil || !strings.Contains(err.Error(), "browser_source") {
+		t.Errorf("error = %v, want one naming the other kind", err)
 	}
-	if scenes.creates != 0 {
-		t.Errorf("the source was created %d times, want 0", scenes.creates)
+	if scenes.creates != 0 || scenes.inputs[obsSourceName]["input"] != nil {
+		t.Errorf("the other source was changed or a source created: %v", scenes.inputs[obsSourceName])
 	}
 }
 
@@ -167,7 +192,9 @@ func TestOBSGetsTheStreamAtAnAddressItCanReach(t *testing.T) {
 	for _, tc := range []struct{ option, local, lan, want string }{
 		{"auto", local, lan, "http://127.0.0.1:8080/stream.flv"},
 		{"192.168.1.30:4455", local, lan, lan + "/stream.flv"},
-		{"192.168.1.30:4455", "http://127.0.0.1:8080", "", "http://127.0.0.1:8080/stream.flv"}, // loopback only: nothing better to give
+		{"192.168.1.30:4455", "http://127.0.0.1:8080", "", ""}, // loopback only: the other PC cannot reach it
+		{"127.0.0.1:4455", local, lan, "http://127.0.0.1:8080/stream.flv"},
+		{"localhost:4460", local, lan, "http://127.0.0.1:8080/stream.flv"},
 		{"auto", "", "", ""}, // -http off
 	} {
 		if got := obsStreamURL(tc.option, tc.local, tc.lan); got != tc.want {
