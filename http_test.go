@@ -292,7 +292,7 @@ func TestCalibrationStartsOnlyFromThePageItself(t *testing.T) {
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
-	if !strings.Contains(string(body), `"state":"idle"`) {
-		t.Errorf("/calibration = %s, want the idle state", body)
+	if !strings.Contains(string(body), `"state":"failed"`) || !strings.Contains(string(body), "OBS is not connected") {
+		t.Errorf("/calibration = %s, want the failure the page asked for", body)
 	}
 }

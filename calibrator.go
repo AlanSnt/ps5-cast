@@ -27,7 +27,7 @@ var (
 type calibrationStatus struct {
 	State       string `json:"state"` // idle, countdown, listening, done or failed
 	SecondsLeft int    `json:"secondsLeft,omitempty"`
-	LatencyMs   int64  `json:"latencyMs,omitempty"`
+	LatencyMs   int64  `json:"latencyMs"`
 	Message     string `json:"message,omitempty"`
 }
 
@@ -63,6 +63,7 @@ func (c *calibrator) start() error {
 	defer c.mu.Unlock()
 	switch {
 	case c.obs == nil:
+		c.current = calibrationStatus{State: "failed", Message: errCalibrationNoOBS.Error()} // the page shows why
 		return errCalibrationNoOBS
 	case c.running:
 		return errCalibrationRunning

@@ -84,7 +84,10 @@ func TestMeasureLatencyFailsClearly(t *testing.T) {
 		{"nothing heard from the PS5 (its mic off)", ms(1000, 3000, 5000), nil, errNoClapFromPS5},
 		{"a single clap", ms(1000), ms(1800), errTooFewClaps},
 		{"claps that do not line up", ms(1000, 3000, 5000), ms(1200, 4500, 5300), errClapsDisagree},
-		{"the PS5 hears it more than 3 s later", ms(1000), ms(4500), errNoClapFromPS5},
+		{"the PS5 hears them more than 3 s later", ms(1000, 3000, 5000), ms(4500, 6500, 8500), errNoClapFromPS5},
+		{"a PS5 clap lost on the way", ms(1000, 3000, 5000), ms(3800, 5800), errClapCountsDiffer},
+		{"a clap during the countdown, heard only from the PS5", ms(1500, 3500, 5500), ms(2000, 4000, 6000, 8000), errClapCountsDiffer},
+		{"the PS5 not later than the PC", ms(1000, 3000, 5000), ms(1000, 3000, 5000), errNoClapFromPS5},
 	} {
 		if _, err := measureLatency(meters(10*time.Second, tc.mic, tc.ps5)); !errors.Is(err, tc.want) {
 			t.Errorf("%s: error = %v, want %v", tc.name, err, tc.want)
@@ -225,6 +228,9 @@ func TestCalibrationNeedsOBSAndRunsOnce(t *testing.T) {
 	c, _ := fastCalibration(t, func(context.Context, *obsClient) (time.Duration, error) { <-release; return time.Second, nil })
 	if err := c.start(); err != errCalibrationNoOBS {
 		t.Errorf("without OBS: error = %v, want %v", err, errCalibrationNoOBS)
+	}
+	if status := c.status(); status.State != "failed" || status.Message != errCalibrationNoOBS.Error() {
+		t.Errorf("without OBS: status = %+v, want the reason shown", status)
 	}
 
 	connectedCalibrator(t, c)

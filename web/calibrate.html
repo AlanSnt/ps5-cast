@@ -55,10 +55,7 @@ async function poll() {
   setTimeout(poll, 300);
 }
 
-button.onclick = async () => {
-  const r = await fetch('/calibrate', { method: 'POST' });
-  if (!r.ok) show({ state: 'failed', message: (await r.text()).trim() });
-};
+button.onclick = () => fetch('/calibrate', { method: 'POST' }); // the status says how it goes, or why it did not start
 
 poll();
 </script>

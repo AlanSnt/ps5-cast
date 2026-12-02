@@ -27,11 +27,12 @@ const (
 )
 
 var (
-	errNoClapOnPC    = errors.New("no clap heard on the PC microphone")
-	errNoClapFromPS5 = errors.New("no clap heard from the PS5 within 3 s: is the PS5 microphone on, and the PS5 source playing in OBS?")
-	errTooFewClaps   = errors.New("only one clap heard on both sides: clap 3 times, 2 seconds apart")
-	errNoMicInOBS    = errors.New("OBS has no microphone source (Audio Input Capture) to compare the PS5 with")
-	errClapsDisagree = errors.New("the claps gave different delays: try again in a quieter room, without game sound")
+	errNoClapOnPC       = errors.New("no clap heard on the PC microphone")
+	errNoClapFromPS5    = errors.New("no clap heard from the PS5 within 3 s: is the PS5 microphone on, and the PS5 source playing in OBS?")
+	errTooFewClaps      = errors.New("only one clap heard on both sides: clap 3 times, 2 seconds apart")
+	errNoMicInOBS       = errors.New("OBS has no microphone source (Audio Input Capture) to compare the PS5 with")
+	errClapCountsDiffer = errors.New("a clap was heard on one side only: clap louder, 2 seconds apart, after the countdown")
+	errClapsDisagree    = errors.New("the claps gave different delays: try again in a quieter room, without game sound")
 )
 
 // levelSample is one report of OBS's sound levels: the loudest PC microphone
@@ -53,22 +54,18 @@ func measureLatency(samples []levelSample) (time.Duration, error) {
 		return 0, errNoClapFromPS5
 	}
 
-	var delays []time.Duration
-	next := 0 // a PS5 clap pairs with one PC clap only
-	for _, heard := range mic {
-		for next < len(ps5) && ps5[next] < heard {
-			next++
-		}
-		if next < len(ps5) && ps5[next]-heard <= maxLatency {
-			delays = append(delays, ps5[next]-heard)
-			next++
-		}
-	}
 	switch {
-	case len(delays) == 0:
-		return 0, errNoClapFromPS5
-	case len(delays) < 2:
+	case len(mic) != len(ps5):
+		return 0, errClapCountsDiffer // pairing them would shift every delay by a clap
+	case len(mic) < 2:
 		return 0, errTooFewClaps
+	}
+	delays := make([]time.Duration, len(mic))
+	for i := range mic {
+		delays[i] = ps5[i] - mic[i]
+		if delays[i] <= 0 || delays[i] > maxLatency {
+			return 0, errNoClapFromPS5
+		}
 	}
 	slices.Sort(delays)
 	if delays[len(delays)-1]-delays[0] > maxClapSpread {

@@ -71,11 +71,14 @@ func TestBannerDescribesWhatWillDisplayTheStream(t *testing.T) {
 		{"loopback only", "", "http://127.0.0.1:8080", "",
 			[]string{"http://127.0.0.1:8080/live.flv"},
 			[]string{"another device", "192.168.1.20:8080"}},
+		{"OBS off", "", local, lan,
+			[]string{lan + "/stream.flv"},
+			[]string{"OBS sync", "calibrate"}},
 		{"nothing to display", "", "", "",
 			[]string{"nothing displays the stream"},
 			[]string{"Browser", "OBS", "in the browser"}},
 	} {
-		got := banner(ip, tc.player, tc.local, tc.lan)
+		got := banner(ip, tc.player, tc.local, tc.lan, tc.name != "OBS off")
 		for _, s := range tc.want {
 			if !strings.Contains(got, s) {
 				t.Errorf("%s: banner misses %q:\n%s", tc.name, s, got)
