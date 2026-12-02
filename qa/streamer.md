@@ -18,3 +18,16 @@ Automated scenarios run with `go test -race ./...`. End-to-end scenarios publish
 | STM-8 | End-to-end | Publish 20 s of 1080p60 with `ffmpeg -re`; read `/stream.flv` and `/live.flv` with `ffprobe -show_packets` at the same time | `/stream.flv` holds every packet published, with no timestamp gap; the last packet arrives about 1 s after `/live.flv`'s |
 | STM-9 | End-to-end | Start with `-stream-buffer 0`, `-1s` or `11s` | Startup fails with "-stream-buffer must be more than 0 and at most 10s" |
 | STM-10 | Manual | During a real PS5 broadcast, add `/stream.flv` as a Media Source in OBS and watch it for 10 min next to the TV | The picture never jumps, and stays the same delay behind the TV |
+| OBS-1 | Test | Compute the authentication of the obs-websocket protocol example | `1Ct943GAT+6YQUUX47Ia/ncufilbe6+oD6lY+5kaCu4=` |
+| OBS-2 | Test | Connect to a fake OBS without, then with a password, and call `GetVersion` | Connected, its answer decoded, no event subscribed |
+| OBS-3 | Test | Connect with no password, or a wrong one, to an OBS that requires one | The error says the password was refused |
+| OBS-4 | Test | Call a request OBS fails | The error names the request and OBS's comment |
+| OBS-5 | Test | OBS quits while a call waits for its answer | The call fails at once and the client says it is disconnected |
+| OBS-6 | Test | `-obs auto` with OBS's `config.json` (port 4460, password), with `PS5CAST_OBS_PASSWORD` set, and `-obs 192.168.1.30:4455` with and without it | Port and password from OBS; the environment password wins; another PC never gets the local password |
+| OBS-7 | Test | No OBS settings, the server off in OBS, no password required | Port 4455; marked off; no password sent |
+| OBS-8 | Test | OBS starts after ps5cast | Connected once OBS is there; "OBS not reachable" and "OBS connected" are each logged once |
+| OBS-11 | Test | Something accepts ps5cast and drops it at once, for 300 ms with a 50 ms retry | A handful of connections, not a loop |
+| OBS-12 | Test | An OBS that requires a password never answers `Identify` in time | A timeout, not "refused the password" |
+| OBS-13 | Test | `-obs` set to `auto`, `off`, `host:port`, empty, `OFF`, a host without a port | Only the first three are accepted |
+| OBS-9 | End-to-end | Start ps5cast without OBS for 12 s, then with `-obs off` | One "OBS not reachable at 127.0.0.1:4455" line; nothing about OBS with `-obs off` |
+| OBS-10 | Manual | OBS 30+ on the same PC, WebSocket server on with a password; start ps5cast, then close and reopen OBS | "OBS connected", then "OBS disconnected", then "OBS connected" again, without any setting |

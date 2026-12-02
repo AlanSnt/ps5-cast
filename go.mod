@@ -9,6 +9,7 @@ require (
 	github.com/yusufpapurcu/wmi v1.2.4
 	github.com/yutopp/go-rtmp v0.0.7
 	golang.org/x/mod v0.43.0
+	golang.org/x/net v0.62.0
 )
 
 require (
@@ -23,7 +24,6 @@ require (
 	github.com/tklauser/go-sysconf v0.4.0 // indirect
 	github.com/tklauser/numcpus v0.12.0 // indirect
 	github.com/yutopp/go-amf0 v0.1.1 // indirect
-	golang.org/x/net v0.62.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 )

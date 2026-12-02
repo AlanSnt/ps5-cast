@@ -43,10 +43,14 @@ func main() {
 		httpAddr  = flag.String("http", ":8080", "address of the web page and HTTP-FLV stream (empty = disabled)")
 		openFlag  = flag.String("open", "auto", "open the page in the browser: auto (if no mpv/ffplay) | always | never")
 		streamBuf = flag.Duration("stream-buffer", time.Second, "how late /stream.flv (OBS) runs, to absorb the network's hiccups without cutting the picture")
+		obsFlag   = flag.String("obs", "auto", "OBS WebSocket server: auto (OBS on this PC, settings read from OBS) | host:port | off; the password can be set in PS5CAST_OBS_PASSWORD")
 		debugFlag = flag.Bool("debug", false, "write the debug log from the start (d + Enter turns it on or off while ps5cast runs)")
 	)
 	flag.Parse()
 	log.SetFlags(log.Ltime)
+	if err := checkOBSOption(*obsFlag); err != nil {
+		log.Fatal(err)
+	}
 	if *streamBuf <= 0 || *streamBuf > maxStreamBuffer {
 		log.Fatalf("-stream-buffer must be more than 0 and at most %s, got %s", maxStreamBuffer, *streamBuf)
 	}
@@ -103,6 +107,11 @@ func main() {
 	}
 
 	fmt.Print(banner(ip, playerName, localURL, lanURL))
+	if *obsFlag != "off" {
+		configDir, _ := os.UserConfigDir() // where OBS keeps its settings; none: the defaults
+		obs := func() obsTarget { return findOBS(*obsFlag, configDir, os.Getenv("PS5CAST_OBS_PASSWORD")) }
+		go watchOBS(ctx, obs, func(context.Context, *obsClient) {})
+	}
 	go announceNewerVersion(ctx, version, *verbose)
 	go debug.measure(ctx, sink, &machine{nic: nic})
 	go debug.probe(ctx, sink, *upstream)
