@@ -29,6 +29,8 @@ func TestOBSAuthenticationMatchesTheProtocolExample(t *testing.T) {
 type fakeOBS struct {
 	password string
 	answers  map[string]any // requestType → responseData
+	// handle, when set, answers instead of answers: responseData and status code.
+	handle   func(obsRequest) (any, int)
 	requests chan obsRequest
 	events   int // eventSubscriptions of the last Identify
 }
@@ -66,16 +68,26 @@ func (obs *fakeOBS) serve(ws *websocket.Conn) {
 			return
 		}
 		obs.requests <- request
-		status := map[string]any{"result": true, "code": 100}
-		answer, known := obs.answers[request.RequestType]
-		if !known {
-			status = map[string]any{"result": false, "code": 204, "comment": "unknown request"}
+		answer, code := obs.respond(request)
+		status := map[string]any{"result": code == 100, "code": code}
+		if code != 100 {
+			status["comment"] = "unknown request"
 		}
 		send(ws, opResponse, map[string]any{
 			"requestType": request.RequestType, "requestId": request.RequestID,
 			"requestStatus": status, "responseData": answer,
 		})
 	}
+}
+
+func (obs *fakeOBS) respond(request obsRequest) (any, int) {
+	if obs.handle != nil {
+		return obs.handle(request)
+	}
+	if answer, known := obs.answers[request.RequestType]; known {
+		return answer, 100
+	}
+	return nil, 204
 }
 
 func send(ws *websocket.Conn, op int, d any) {
