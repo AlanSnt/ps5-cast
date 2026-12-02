@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"os"
@@ -133,7 +134,7 @@ func identify(ws *websocket.Conn, password string) (string, error) {
 	}
 	var identified struct{}
 	if err := receiveOBS(ws, opIdentified, &identified); err != nil {
-		if hello.Authentication != nil {
+		if hello.Authentication != nil && errors.Is(err, io.EOF) {
 			return "", errOBSPassword // OBS closes the connection on a wrong password
 		}
 		return "", err
@@ -141,11 +142,14 @@ func identify(ws *websocket.Conn, password string) (string, error) {
 	return hello.ObsWebSocketVersion, nil
 }
 
+// sendOBS gives up after obsHandshakeTimeout: an OBS that stopped reading
+// would otherwise hold the write, and Close with it, for good.
 func sendOBS(ws *websocket.Conn, op int, d any) error {
 	data, err := json.Marshal(d)
 	if err != nil {
 		return err
 	}
+	ws.SetWriteDeadline(time.Now().Add(obsHandshakeTimeout))
 	return websocket.JSON.Send(ws, obsMessage{Op: op, D: data})
 }
 
@@ -178,8 +182,9 @@ func (c *obsClient) read() {
 		c.mu.Lock()
 		answer := c.pending[response.RequestID]
 		c.mu.Unlock()
-		if answer != nil {
-			answer <- response
+		select {
+		case answer <- response:
+		default: // nobody waits for it, or an answer came twice
 		}
 	}
 }
@@ -278,6 +283,12 @@ func watchOBS(ctx context.Context, target func() obsTarget, ready func(context.C
 		dialCtx, cancel := context.WithTimeout(ctx, obsHandshakeTimeout)
 		client, err := dialOBS(dialCtx, where.addr, where.password)
 		cancel()
+		if ctx.Err() != nil {
+			if client != nil {
+				client.Close()
+			}
+			return
+		}
 		if err != nil {
 			if problem := obsProblem(where, err); problem != lastProblem {
 				log.Print(problem)
@@ -302,8 +313,10 @@ func watchOBS(ctx context.Context, target func() obsTarget, ready func(context.C
 		}
 		stop()
 		client.Close()
-		if ctx.Err() != nil {
+		select { // OBS shutting down may let ps5cast in and drop it at once
+		case <-ctx.Done():
 			return
+		case <-time.After(obsRetryEvery):
 		}
 	}
 }
@@ -317,4 +330,15 @@ func obsProblem(where obsTarget, err error) string {
 	default:
 		return fmt.Sprintf("OBS not reachable at %s (%v): ps5cast keeps trying quietly", where.addr, err)
 	}
+}
+
+// checkOBSOption accepts auto, off, or a host:port.
+func checkOBSOption(option string) error {
+	if option == "auto" || option == "off" {
+		return nil
+	}
+	if host, port, err := net.SplitHostPort(option); err != nil || host == "" || port == "" {
+		return fmt.Errorf("-obs must be auto, off or host:port (such as 192.168.1.30:4455), got %q", option)
+	}
+	return nil
 }

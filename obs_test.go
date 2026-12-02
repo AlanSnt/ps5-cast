@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http/httptest"
 	"os"
@@ -266,6 +267,59 @@ func TestWatchOBSConnectsOnceOBSIsThere(t *testing.T) {
 	for message, want := range map[string]int{"OBS not reachable": 1, "OBS connected": 1} {
 		if got := strings.Count(logged.String(), message); got != want {
 			t.Errorf("%q logged %d times, want %d:\n%s", message, got, want, logged.String())
+		}
+	}
+}
+
+// Something that accepts ps5cast and drops it at once (OBS shutting down) must
+// not make it reconnect in a loop.
+func TestWatchOBSWaitsAfterADisconnection(t *testing.T) {
+	previous := obsRetryEvery
+	obsRetryEvery = 50 * time.Millisecond
+	t.Cleanup(func() { obsRetryEvery = previous })
+	logged := consoleDuring(t)
+
+	srv := httptest.NewServer(websocket.Handler(func(ws *websocket.Conn) {
+		send(ws, opHello, map[string]any{"rpcVersion": 1})
+		var identify obsIdentify
+		receive(ws, opIdentify, &identify)
+		send(ws, opIdentified, map[string]int{"negotiatedRpcVersion": 1})
+	}))
+	t.Cleanup(srv.Close)
+	addr := strings.TrimPrefix(srv.URL, "http://")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	watchOBS(ctx, func() obsTarget { return obsTarget{addr: addr, enabled: true} }, func(context.Context, *obsClient) {})
+	if got := strings.Count(logged.String(), "OBS connected"); got > 7 {
+		t.Errorf("connected %d times in 300 ms with a 50 ms retry: it does not wait", got)
+	}
+}
+
+// A slow OBS that requires a password is not reported as refusing it.
+func TestSlowOBSIsNotAWrongPassword(t *testing.T) {
+	previous := obsHandshakeTimeout
+	obsHandshakeTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { obsHandshakeTimeout = previous })
+	srv := httptest.NewServer(websocket.Handler(func(ws *websocket.Conn) {
+		send(ws, opHello, map[string]any{"rpcVersion": 1, "authentication": map[string]string{"salt": "s", "challenge": "c"}})
+		time.Sleep(time.Second) // never identifies in time
+	}))
+	t.Cleanup(srv.Close)
+
+	_, err := dialOBS(context.Background(), strings.TrimPrefix(srv.URL, "http://"), "right")
+	if err == nil || errors.Is(err, errOBSPassword) {
+		t.Errorf("error = %v, want a timeout, not a wrong password", err)
+	}
+}
+
+func TestOBSOptionIsChecked(t *testing.T) {
+	for option, valid := range map[string]bool{
+		"auto": true, "off": true, "192.168.1.30:4455": true, "localhost:4455": true,
+		"": false, "OFF": false, "192.168.1.30": false, "192.168.1.30:": false,
+	} {
+		if err := checkOBSOption(option); (err == nil) != valid {
+			t.Errorf("-obs %q: error = %v, want valid=%t", option, err, valid)
 		}
 	}
 }
