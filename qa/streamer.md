@@ -66,3 +66,4 @@ Automated scenarios run with `go test -race ./...`. End-to-end scenarios publish
 | APL-7 | Test | Mics at 200 and 0 ms and a ps5cast filter left by a crash; apply twice, then quit | Offsets back to 200 and 0; no ps5cast filter left; the user's other filters kept |
 | APL-8 | Test | ps5cast quits while connected | The connection stays open until OBS is put back |
 | APL-6 | Manual | OBS with a mic and a webcam during a real PS5 broadcast, calibrated: say "top" while pressing a button that makes a sound in game, on camera | On the recording, the voice, the lips and the game sound line up (within a frame or two) |
+| DOC-1 | Manual | Follow the README's streamer mode quick start from scratch, on Windows and on macOS, with OBS 30+, a mic and a webcam | Connected, the PS5 source shows the game, the calibration succeeds, the voice and the webcam match the game; after quitting ps5cast, the mic offset and the webcam filters are as before |
