@@ -2,6 +2,8 @@ package main
 
 import (
 	"embed"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log"
@@ -21,7 +23,9 @@ var webFS embed.FS
 //   - /live.flv    the stream as HTTP-FLV, as live as possible (VLC, mpv…)
 //   - /stream.flv  the stream as HTTP-FLV, never cut, streamDelay late (OBS)
 //   - /status      {"live":true|false}
-func StartHTTP(addr string, sink *Sink, streamDelay time.Duration) (*http.Server, *net.TCPAddr, error) {
+//   - /calibrate   POST: starts the clap calibration (page: /calibrate.html)
+//   - /calibration the calibration's status, as JSON
+func StartHTTP(addr string, sink *Sink, streamDelay time.Duration, calib *calibrator) (*http.Server, *net.TCPAddr, error) {
 	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServerFS(mustSub(webFS, "web")))
 	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) {
@@ -34,6 +38,25 @@ func StartHTTP(addr string, sink *Sink, streamDelay time.Duration) (*http.Server
 	})
 	mux.HandleFunc("GET /stream.flv", func(w http.ResponseWriter, r *http.Request) {
 		serveFLV(w, r, sink, streamDelay)
+	})
+	mux.HandleFunc("POST /calibrate", func(w http.ResponseWriter, r *http.Request) {
+		if !sameOrigin(r) {
+			http.Error(w, "the calibration starts from the ps5cast page only", http.StatusForbidden)
+			return
+		}
+		switch err := calib.start(); {
+		case errors.Is(err, errCalibrationRunning):
+			http.Error(w, err.Error(), http.StatusConflict)
+		case err != nil:
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		default:
+			w.WriteHeader(http.StatusAccepted)
+		}
+	})
+	mux.HandleFunc("GET /calibration", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		json.NewEncoder(w).Encode(calib.status())
 	})
 
 	l, err := net.Listen("tcp4", addr)
@@ -63,6 +86,18 @@ func localHostsOnly(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// sameOrigin refuses a request a page of another site sent: browsers always
+// say where a cross-site POST comes from. A request without an Origin does not
+// come from a page.
+func sameOrigin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	return err == nil && u.Host == r.Host
 }
 
 // flvWriteTimeout is how long a viewer may accept no data before it is disconnected.

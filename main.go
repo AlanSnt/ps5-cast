@@ -96,9 +96,11 @@ func main() {
 		startTLSProbe(ctx)
 	}
 
+	configDir, _ := os.UserConfigDir() // OBS's settings and the saved latency; none: defaults, nothing saved
+	calib := &calibrator{configDir: configDir}
 	var localURL, lanURL string
 	if *httpAddr != "" {
-		httpSrv, bound, err := StartHTTP(*httpAddr, sink, *streamBuf)
+		httpSrv, bound, err := StartHTTP(*httpAddr, sink, *streamBuf, calib)
 		if err != nil {
 			log.Fatalf("HTTP: %v (change the port with -http :8081)", err)
 		}
@@ -108,7 +110,6 @@ func main() {
 
 	fmt.Print(banner(ip, playerName, localURL, lanURL))
 	if *obsFlag != "off" {
-		configDir, _ := os.UserConfigDir() // where OBS keeps its settings; none: the defaults
 		obs := func() obsTarget { return findOBS(*obsFlag, configDir, os.Getenv("PS5CAST_OBS_PASSWORD")) }
 		streamURL := obsStreamURL(*obsFlag, localURL, lanURL)
 		go watchOBS(ctx, obs, func(ctx context.Context, client *obsClient) {
@@ -119,6 +120,7 @@ func main() {
 			if err := setUpPS5Source(ctx, client, streamURL); err != nil {
 				log.Printf("OBS: cannot set up the PS5 source: %v", err)
 			}
+			calib.connected(ctx, client)
 		})
 	}
 	go announceNewerVersion(ctx, version, *verbose)
@@ -132,7 +134,7 @@ func main() {
 	go func() {
 		sc := bufio.NewScanner(os.Stdin)
 		for sc.Scan() {
-			obey(sc.Text(), sink, debug)
+			obey(sc.Text(), sink, debug, calib)
 		}
 	}()
 
@@ -162,7 +164,7 @@ func banner(ip net.IP, playerName, localURL, lanURL string) string {
 		if streamURL == "" {
 			streamURL = localURL
 		}
-		view += fmt.Sprintf("\n  OBS       : %s/stream.flv\n  VLC       : %s/live.flv\n", streamURL, streamURL)
+		view += fmt.Sprintf("\n  OBS       : %s/stream.flv\n  VLC       : %s/live.flv\n  OBS sync  : %s/calibrate.html (or c + Enter)\n", streamURL, streamURL, localURL)
 	}
 	return fmt.Sprintf(`
   ps5cast %s — ready
