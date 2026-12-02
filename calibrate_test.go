@@ -163,7 +163,16 @@ func fastCalibration(t *testing.T, measure func(context.Context, *obsClient) (ti
 	t.Cleanup(func() { calibrationCountdown = previous })
 	consoleDuring(t)
 	dir := t.TempDir()
-	return &calibrator{configDir: dir, measure: measure}, dir
+	c := &calibrator{configDir: dir, measure: measure}
+	// A calibration still running when the test ends would write into the
+	// folder while it is removed: it is waited for first.
+	t.Cleanup(func() {
+		deadline := time.Now().Add(5 * time.Second)
+		for c.isRunning() && time.Now().Before(deadline) {
+			time.Sleep(5 * time.Millisecond)
+		}
+	})
+	return c, dir
 }
 
 func waitFor(t *testing.T, c *calibrator, state string) calibrationStatus {
@@ -183,6 +192,12 @@ func (c *calibrator) hasOBS() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.obs != nil
+}
+
+func (c *calibrator) isRunning() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.running
 }
 
 func connectedCalibrator(t *testing.T, c *calibrator) {
