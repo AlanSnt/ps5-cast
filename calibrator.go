@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,7 +22,7 @@ var (
 	// estimatedBeyondBuffer is how much later than the PC microphone the PS5
 	// reaches OBS without a calibration, besides the stream buffer: the PS5's
 	// capture and encoding, the network, OBS's media source. A first guess,
-	// to replace by the median of real calibrations (QA CAL-10).
+	// to replace by the median of real calibrations (QA DLY-6).
 	estimatedBeyondBuffer = 400 * time.Millisecond
 
 	errCalibrationNoOBS   = errors.New("OBS is not connected: the calibration compares the PC microphone in OBS with the PS5 source")
@@ -37,7 +36,7 @@ type calibrationStatus struct {
 	SecondsLeft int       `json:"secondsLeft,omitempty"`
 	LatencyMs   int64     `json:"latencyMs"`
 	Message     string    `json:"message,omitempty"`
-	Delay       syncDelay `json:"delay"` // what the mic and webcam are delayed by
+	Delay       syncDelay `json:"delay"` // to delay the mic and webcam by
 }
 
 // syncDelay is how much later than the PC microphone the PS5 reaches OBS:
@@ -57,8 +56,10 @@ func (d syncDelay) String() string {
 // calibrator measures how late the PS5 reaches OBS, from claps, one
 // calibration at a time, while OBS is connected.
 type calibrator struct {
-	configDir    string        // where the latency is saved
-	streamBuffer time.Duration // of /stream.flv, part of the latency
+	configDir string // where the latency is saved; "" for nowhere
+	// streamBuffer is the /stream.flv buffer when OBS reads the PS5 through
+	// it, part of the latency; 0 otherwise.
+	streamBuffer time.Duration
 	// measure replaces listening to OBS, in tests.
 	measure func(context.Context, *obsClient) (time.Duration, error)
 
@@ -111,12 +112,21 @@ func (c *calibrator) status() calibrationStatus {
 // syncDelay is the last calibration, moved by how much the stream buffer
 // changed since, or an estimate without one.
 func (c *calibrator) syncDelay() syncDelay {
+	bufferNow := c.streamBuffer.Milliseconds()
+	estimate := syncDelay{Ms: bufferNow + estimatedBeyondBuffer.Milliseconds()}
 	saved, ok := loadLatency(c.configDir)
 	if !ok {
-		return syncDelay{Ms: (c.streamBuffer + estimatedBeyondBuffer).Milliseconds()}
+		return estimate
 	}
-	bufferThen := cmp.Or(saved.StreamBufferMs, c.streamBuffer.Milliseconds())
-	return syncDelay{Ms: saved.LatencyMs - bufferThen + c.streamBuffer.Milliseconds(), Measured: true}
+	bufferThen := bufferNow
+	if saved.StreamBufferMs != nil {
+		bufferThen = *saved.StreamBufferMs
+	}
+	measured := saved.LatencyMs - bufferThen + bufferNow
+	if measured <= 0 { // measured through a buffer OBS no longer goes through
+		return estimate
+	}
+	return syncDelay{Ms: measured, Measured: true}
 }
 
 func (c *calibrator) set(status calibrationStatus) {
@@ -174,10 +184,10 @@ func (c *calibrator) fail(err error) {
 }
 
 // savedLatency is the file the measured latency is kept in, with the stream
-// buffer it was measured with.
+// buffer it was measured with (nil in a file saved before it was).
 type savedLatency struct {
 	LatencyMs      int64     `json:"latencyMs"`
-	StreamBufferMs int64     `json:"streamBufferMs"`
+	StreamBufferMs *int64    `json:"streamBufferMs"`
 	MeasuredAt     time.Time `json:"measuredAt"`
 }
 
@@ -189,7 +199,8 @@ func saveLatency(configDir string, latency, streamBuffer time.Duration) error {
 	if configDir == "" {
 		return errors.New("no settings folder to save the latency in")
 	}
-	data, err := json.Marshal(savedLatency{LatencyMs: latency.Milliseconds(), StreamBufferMs: streamBuffer.Milliseconds(), MeasuredAt: time.Now()})
+	bufferMs := streamBuffer.Milliseconds()
+	data, err := json.Marshal(savedLatency{LatencyMs: latency.Milliseconds(), StreamBufferMs: &bufferMs, MeasuredAt: time.Now()})
 	if err != nil {
 		return err
 	}
@@ -197,14 +208,25 @@ func saveLatency(configDir string, latency, streamBuffer time.Duration) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0o644)
+	// Written aside then renamed: the page reads the file while it polls.
+	partial := path + ".partial"
+	if err := os.WriteFile(partial, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(partial, path)
 }
 
 // loadLatency returns the last calibration, if any.
 func loadLatency(configDir string) (savedLatency, bool) {
+	if configDir == "" {
+		return savedLatency{}, false // nothing can have been saved
+	}
 	data, err := os.ReadFile(latencyPath(configDir))
 	var saved savedLatency
 	if err != nil || json.Unmarshal(data, &saved) != nil || saved.LatencyMs <= 0 {
+		return savedLatency{}, false
+	}
+	if saved.StreamBufferMs != nil && *saved.StreamBufferMs < 0 {
 		return savedLatency{}, false
 	}
 	return saved, true

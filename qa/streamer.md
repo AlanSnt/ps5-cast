@@ -53,5 +53,8 @@ Automated scenarios run with `go test -race ./...`. End-to-end scenarios publish
 | DLY-2 | Test | Calibrated at 1800 ms with a 1 s buffer; started with 1 s, 3 s, 0.5 s | 1800, 3800, 1300 ms, measured |
 | DLY-3 | Test | A `latency.json` without its stream buffer (1700 ms), buffer 3 s | 1700 ms, measured |
 | DLY-4 | Test | A calibration succeeds | The status shows the measured delay; the file holds the buffer it was measured with |
+| DLY-7 | Test | Measured 300 ms with a 1 s buffer, started with 200 ms | The estimate, never a delay of 0 or less |
+| DLY-8 | Test | No settings folder, a `ps5cast/latency.json` in the current folder | Not read: estimated |
+| DLY-9 | Test | Saved with a buffer under 1 ms (0), started with 3 s; a negative saved buffer | 4500 ms measured; the file is not used |
 | DLY-5 | End-to-end | Start without a calibration, `-stream-buffer 2s`, then `GET /calibration` | `"delay":{"ms":2400,"measured":false}` |
 | DLY-6 | Manual | Calibrate a few times on real hardware (CAL-10), compare the measures with the estimate | Replace `estimatedBeyondBuffer` by the median of the measures, minus the buffer |
