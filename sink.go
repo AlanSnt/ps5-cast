@@ -259,6 +259,9 @@ func (s *Sink) Write(kind byte, ts uint32, data []byte) {
 	}
 	for queue, o := range s.clients {
 		s.writeTo(o, tag)
+		if errors.Is(o.err, errSlowClient) {
+			log.Printf("%s stopped reading the stream: disconnected", queue.reader)
+		}
 		if o.err != nil {
 			s.dropClientLocked(queue) // client too slow or gone: drop it
 		}
