@@ -13,7 +13,8 @@ The PS5 believes it is broadcasting to Twitch:
 4. ps5cast serves it, without re-encoding, to:
    - **mpv**, if installed (a "PS5" window): the recommended way. It has the lowest latency and decodes on the GPU when it can, which keeps the picture in sync with the sound while Discord captures the window. When the window falls behind (busy PC, window being moved), it comes back to the live picture on its own: mpv plays slightly faster for a few seconds, and past about a second of delay the picture skips ahead. ffplay is used when mpv is missing;
    - **the built-in web page** `http://localhost:8080` (Chrome/Edge, about 200 ms of buffer, nothing to install);
-   - **OBS / VLC** through `http://<pc-ip>:8080/live.flv`.
+   - **OBS** through `http://<pc-ip>:8080/stream.flv`: a second behind, but never cut, so the latency stays the same all along;
+   - **VLC** (or anything that wants the live picture) through `http://<pc-ip>:8080/live.flv`.
 
 Nothing is sent to Twitch. The stream key is never displayed or stored.
 
@@ -62,8 +63,17 @@ Web page: click = enable sound (the browser starts muted), **f** fullscreen, **m
 Console: **Enter** restarts the mpv window, **d** then Enter turns the [debug log](#debug-log) on or off, **Ctrl+C** quits.
 
 ### OBS / VLC
-- OBS: Sources → **Media Source** → uncheck "Local File" → Input: `http://<pc-ip>:8080/live.flv`.
-- VLC: Media → Open Network Stream → the same URL.
+- OBS: Sources → **Media Source** → uncheck "Local File" → Input: `http://<pc-ip>:8080/stream.flv`.
+- VLC: Media → Open Network Stream → `http://<pc-ip>:8080/live.flv`.
+
+The two addresses carry the same stream, sent two ways:
+
+| Address | Latency | When the network hiccups |
+|---|---|---|
+| `/live.flv` (and the mpv window, the web page) | as low as possible | the late pictures are skipped to stay live: the picture jumps |
+| `/stream.flv` | constant, `-stream-buffer` (1 s) after the fastest picture | nothing is skipped: the buffer absorbs the hiccup. A stall longer than the buffer delays the picture instead of cutting it |
+
+To stream from OBS, use `/stream.flv`: since its latency does not move, the PC microphone and the webcam can be delayed by the same amount to stay in sync with the game.
 
 ## Options
 
@@ -75,6 +85,7 @@ Console: **Enter** restarts the mpv window, **d** then Enter turns the [debug lo
 | `-player` | `auto` | `mpv`, `ffplay` or `none` |
 | `-http` | `:8080` | web page and HTTP-FLV stream (empty = disabled) |
 | `-open` | `auto` | open the page at startup: `auto` (if no mpv), `always`, `never` |
+| `-stream-buffer` | `1s` | how late `/stream.flv` runs; a larger buffer absorbs longer network stalls (a PS5 on Wi-Fi) |
 | `-record` | — | also record the stream to a `.flv` file; an existing file is never overwritten (`game-2.flv`, `game-3.flv`…) |
 | `-probe443` | `true` | listen on port 443 to detect an RTMPS attempt; pass `-probe443=false` if another program needs that port |
 | `-v` | off | log every DNS query, and why the check for a newer version failed |
