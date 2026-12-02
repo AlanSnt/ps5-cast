@@ -163,7 +163,7 @@ func fastCalibration(t *testing.T, measure func(context.Context, *obsClient) (ti
 	t.Cleanup(func() { calibrationCountdown = previous })
 	consoleDuring(t)
 	dir := t.TempDir()
-	c := &calibrator{configDir: dir, measure: measure}
+	c := &calibrator{configDir: dir, streamBuffer: time.Second, measure: measure}
 	// A calibration still running when the test ends would write into the
 	// folder while it is removed: it is waited for first.
 	t.Cleanup(func() {
@@ -225,15 +225,17 @@ func TestCalibrationSavesTheMeasuredLatency(t *testing.T) {
 	if status.LatencyMs != 790 {
 		t.Errorf("status = %+v, want 790 ms", status)
 	}
-	saved, ok := loadLatency(dir)
-	if !ok || saved != 790*time.Millisecond {
-		t.Errorf("saved latency = %s, %t; want 790ms", saved, ok)
+	if delay := c.syncDelay(); delay != (syncDelay{Ms: 790, Measured: true}) {
+		t.Errorf("sync delay = %+v, want the measured 790 ms", delay)
+	}
+	if saved, ok := loadLatency(dir); !ok || saved.StreamBufferMs == nil || *saved.StreamBufferMs != 1000 {
+		t.Errorf("saved = %+v, want the stream buffer it was measured with", saved)
 	}
 }
 
 func TestCalibrationFailureKeepsTheSavedLatency(t *testing.T) {
 	c, dir := fastCalibration(t, func(context.Context, *obsClient) (time.Duration, error) { return 0, errNoClapFromPS5 })
-	if err := saveLatency(dir, 650*time.Millisecond); err != nil {
+	if err := saveLatency(dir, 650*time.Millisecond, time.Second); err != nil {
 		t.Fatal(err)
 	}
 	connectedCalibrator(t, c)
@@ -242,8 +244,8 @@ func TestCalibrationFailureKeepsTheSavedLatency(t *testing.T) {
 	if status.Message != errNoClapFromPS5.Error() {
 		t.Errorf("message = %q, want the reason", status.Message)
 	}
-	if saved, _ := loadLatency(dir); saved != 650*time.Millisecond {
-		t.Errorf("saved latency = %s, want the earlier 650ms kept", saved)
+	if delay := c.syncDelay(); delay.Ms != 650 {
+		t.Errorf("sync delay = %+v, want the earlier 650 ms kept", delay)
 	}
 }
 
@@ -273,7 +275,7 @@ func TestLatencyFileWithoutOrWithGarbage(t *testing.T) {
 	if _, ok := loadLatency(dir); ok {
 		t.Error("a latency was read from a folder without one")
 	}
-	if err := saveLatency(dir, time.Second); err != nil {
+	if err := saveLatency(dir, time.Second, time.Second); err != nil {
 		t.Fatal(err)
 	}
 	path := latencyPath(dir)
@@ -282,5 +284,98 @@ func TestLatencyFileWithoutOrWithGarbage(t *testing.T) {
 	}
 	if _, ok := loadLatency(dir); ok {
 		t.Error("a latency was read from a broken file")
+	}
+}
+
+// Without a calibration, the delay is estimated from the stream buffer.
+func TestSyncDelayIsEstimatedWithoutACalibration(t *testing.T) {
+	c := &calibrator{configDir: t.TempDir(), streamBuffer: 2 * time.Second}
+	want := syncDelay{Ms: (2*time.Second + estimatedBeyondBuffer).Milliseconds()}
+	if got := c.syncDelay(); got != want {
+		t.Errorf("sync delay = %+v, want %+v", got, want)
+	}
+}
+
+// A calibration includes the stream buffer of its time: started with another
+// -stream-buffer, ps5cast moves the measure by the difference.
+func TestSyncDelayFollowsTheStreamBuffer(t *testing.T) {
+	dir := t.TempDir()
+	if err := saveLatency(dir, 1800*time.Millisecond, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	for buffer, want := range map[time.Duration]int64{time.Second: 1800, 3 * time.Second: 3800, 500 * time.Millisecond: 1300} {
+		c := &calibrator{configDir: dir, streamBuffer: buffer}
+		if got := c.syncDelay(); got != (syncDelay{Ms: want, Measured: true}) {
+			t.Errorf("buffer %s: sync delay = %+v, want %d ms measured", buffer, got, want)
+		}
+	}
+}
+
+func TestCalibrationStatusShowsTheSyncDelay(t *testing.T) {
+	c := &calibrator{configDir: t.TempDir(), streamBuffer: time.Second}
+	if got := c.status().Delay; got != c.syncDelay() || got.Ms == 0 {
+		t.Errorf("status delay = %+v, want %+v", got, c.syncDelay())
+	}
+}
+
+// A calibration saved without its stream buffer counts as made with the
+// current one.
+func TestSyncDelayFromAnOlderFile(t *testing.T) {
+	dir := t.TempDir()
+	if err := saveLatency(dir, time.Second, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(latencyPath(dir), []byte(`{"latencyMs":1700}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := &calibrator{configDir: dir, streamBuffer: 3 * time.Second}
+	if got := c.syncDelay(); got != (syncDelay{Ms: 1700, Measured: true}) {
+		t.Errorf("sync delay = %+v, want 1700 ms measured", got)
+	}
+}
+
+// A measure that would give no delay at all (taken with a buffer OBS did not
+// go through, say) falls back to the estimate.
+func TestSyncDelayNeverZeroOrLess(t *testing.T) {
+	dir := t.TempDir()
+	if err := saveLatency(dir, 300*time.Millisecond, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	c := &calibrator{configDir: dir, streamBuffer: 200 * time.Millisecond}
+	want := syncDelay{Ms: (200*time.Millisecond + estimatedBeyondBuffer).Milliseconds()}
+	if got := c.syncDelay(); got != want {
+		t.Errorf("sync delay = %+v, want the estimate %+v", got, want)
+	}
+}
+
+// Without a settings folder, nothing is saved, so nothing is read either: not
+// a latency.json lying in the current folder.
+func TestSyncDelayWithoutASettingsFolder(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := saveLatency(".", time.Second, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if got := (&calibrator{streamBuffer: time.Second}).syncDelay(); got.Measured {
+		t.Errorf("sync delay = %+v, read from the current folder", got)
+	}
+}
+
+// A buffer below a millisecond saves 0, which is not "unknown"; a negative
+// one is not a buffer.
+func TestSavedStreamBufferZeroOrNegative(t *testing.T) {
+	dir := t.TempDir()
+	if err := saveLatency(dir, 1500*time.Millisecond, 500*time.Microsecond); err != nil {
+		t.Fatal(err)
+	}
+	c := &calibrator{configDir: dir, streamBuffer: 3 * time.Second}
+	if got := c.syncDelay(); got != (syncDelay{Ms: 4500, Measured: true}) {
+		t.Errorf("saved with a 0 ms buffer: sync delay = %+v, want 4500 ms measured", got)
+	}
+
+	if err := os.WriteFile(latencyPath(dir), []byte(`{"latencyMs":1500,"streamBufferMs":-1000}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.syncDelay(); got.Measured {
+		t.Errorf("a negative saved buffer was used: %+v", got)
 	}
 }

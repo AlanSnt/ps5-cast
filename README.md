@@ -88,7 +88,9 @@ Your voice reaches OBS at once, the game a moment later: it went through the PS5
 3. Open `http://localhost:8080/calibrate.html` and click **Start**, or type **c** then Enter in the console.
 4. After the countdown, clap 3 times, 2 seconds apart, close to both microphones.
 
-ps5cast listens to OBS's sound meters while you clap, and finds how much later the claps come from the PS5 than from your microphone. The result is saved (`ps5cast/latency.json` in your user settings folder) and kept until the next calibration; a failed one keeps the previous result. The PS5 microphone can then go off again. Its precision is about 50 ms, the rate OBS reports its meters at.
+ps5cast listens to OBS's sound meters while you clap, and finds how much later the claps come from the PS5 than from your microphone. The PS5 microphone can then go off again. The precision is about 50 ms, the rate OBS reports its meters at. The result is saved (`ps5cast/latency.json` in your user settings folder) and kept until the next calibration; a failed one keeps the previous result. It includes the `/stream.flv` buffer: started later with another `-stream-buffer`, ps5cast adds the difference, so there is no need to calibrate again.
+
+Without a calibration, ps5cast estimates the delay: the stream buffer plus 400 ms for the PS5's encoding, the network and OBS. The console says which one it uses when OBS connects ("1400 ms (estimated…)" or "1380 ms (measured)"), and the calibration page shows it too.
 
 ## Options
 

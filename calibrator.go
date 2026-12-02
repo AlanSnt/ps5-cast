@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -18,6 +19,12 @@ var (
 	calibrationCountdown = 3 * time.Second
 	calibrationListen    = 10 * time.Second
 
+	// estimatedBeyondBuffer is how much later than the PC microphone the PS5
+	// reaches OBS without a calibration, besides the stream buffer: the PS5's
+	// capture and encoding, the network, OBS's media source. A first guess,
+	// to replace by the median of real calibrations (QA DLY-6).
+	estimatedBeyondBuffer = 400 * time.Millisecond
+
 	errCalibrationNoOBS   = errors.New("OBS is not connected: the calibration compares the PC microphone in OBS with the PS5 source")
 	errCalibrationRunning = errors.New("a calibration is already running")
 )
@@ -25,16 +32,34 @@ var (
 // calibrationStatus is what the console and the web page show of the
 // calibration.
 type calibrationStatus struct {
-	State       string `json:"state"` // idle, countdown, listening, done or failed
-	SecondsLeft int    `json:"secondsLeft,omitempty"`
-	LatencyMs   int64  `json:"latencyMs"`
-	Message     string `json:"message,omitempty"`
+	State       string    `json:"state"` // idle, countdown, listening, done or failed
+	SecondsLeft int       `json:"secondsLeft,omitempty"`
+	LatencyMs   int64     `json:"latencyMs"`
+	Message     string    `json:"message,omitempty"`
+	Delay       syncDelay `json:"delay"` // to delay the mic and webcam by
+}
+
+// syncDelay is how much later than the PC microphone the PS5 reaches OBS:
+// measured by the last calibration, or estimated.
+type syncDelay struct {
+	Ms       int64 `json:"ms"`
+	Measured bool  `json:"measured"`
+}
+
+func (d syncDelay) String() string {
+	if d.Measured {
+		return fmt.Sprintf("%d ms (measured)", d.Ms)
+	}
+	return fmt.Sprintf("%d ms (estimated: calibrate for a measure)", d.Ms)
 }
 
 // calibrator measures how late the PS5 reaches OBS, from claps, one
 // calibration at a time, while OBS is connected.
 type calibrator struct {
-	configDir string // where the latency is saved
+	configDir string // where the latency is saved; "" for nowhere
+	// streamBuffer is the /stream.flv buffer when OBS reads the PS5 through
+	// it, part of the latency; 0 otherwise.
+	streamBuffer time.Duration
 	// measure replaces listening to OBS, in tests.
 	measure func(context.Context, *obsClient) (time.Duration, error)
 
@@ -75,11 +100,33 @@ func (c *calibrator) start() error {
 
 func (c *calibrator) status() calibrationStatus {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.current.State == "" {
-		return calibrationStatus{State: "idle"}
+	status := c.current
+	c.mu.Unlock()
+	if status.State == "" {
+		status.State = "idle"
 	}
-	return c.current
+	status.Delay = c.syncDelay()
+	return status
+}
+
+// syncDelay is the last calibration, moved by how much the stream buffer
+// changed since, or an estimate without one.
+func (c *calibrator) syncDelay() syncDelay {
+	bufferNow := c.streamBuffer.Milliseconds()
+	estimate := syncDelay{Ms: bufferNow + estimatedBeyondBuffer.Milliseconds()}
+	saved, ok := loadLatency(c.configDir)
+	if !ok {
+		return estimate
+	}
+	bufferThen := bufferNow
+	if saved.StreamBufferMs != nil {
+		bufferThen = *saved.StreamBufferMs
+	}
+	measured := saved.LatencyMs - bufferThen + bufferNow
+	if measured <= 0 { // measured through a buffer OBS no longer goes through
+		return estimate
+	}
+	return syncDelay{Ms: measured, Measured: true}
 }
 
 func (c *calibrator) set(status calibrationStatus) {
@@ -110,7 +157,7 @@ func (c *calibrator) run(ctx context.Context, obs *obsClient) {
 
 	latency, err := c.listen(ctx, obs)
 	if err == nil {
-		err = saveLatency(c.configDir, latency)
+		err = saveLatency(c.configDir, latency, c.streamBuffer)
 	}
 	if err != nil {
 		c.fail(err)
@@ -136,21 +183,24 @@ func (c *calibrator) fail(err error) {
 	log.Printf("Calibration failed: %v", err)
 }
 
-// savedLatency is the file the measured latency is kept in.
+// savedLatency is the file the measured latency is kept in, with the stream
+// buffer it was measured with (nil in a file saved before it was).
 type savedLatency struct {
-	LatencyMs  int64     `json:"latencyMs"`
-	MeasuredAt time.Time `json:"measuredAt"`
+	LatencyMs      int64     `json:"latencyMs"`
+	StreamBufferMs *int64    `json:"streamBufferMs"`
+	MeasuredAt     time.Time `json:"measuredAt"`
 }
 
 func latencyPath(configDir string) string {
 	return filepath.Join(configDir, "ps5cast", "latency.json")
 }
 
-func saveLatency(configDir string, latency time.Duration) error {
+func saveLatency(configDir string, latency, streamBuffer time.Duration) error {
 	if configDir == "" {
 		return errors.New("no settings folder to save the latency in")
 	}
-	data, err := json.Marshal(savedLatency{LatencyMs: latency.Milliseconds(), MeasuredAt: time.Now()})
+	bufferMs := streamBuffer.Milliseconds()
+	data, err := json.Marshal(savedLatency{LatencyMs: latency.Milliseconds(), StreamBufferMs: &bufferMs, MeasuredAt: time.Now()})
 	if err != nil {
 		return err
 	}
@@ -158,15 +208,26 @@ func saveLatency(configDir string, latency time.Duration) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0o644)
+	// Written aside then renamed: the page reads the file while it polls.
+	partial := path + ".partial"
+	if err := os.WriteFile(partial, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(partial, path)
 }
 
-// loadLatency returns the latency of the last calibration, if any.
-func loadLatency(configDir string) (time.Duration, bool) {
+// loadLatency returns the last calibration, if any.
+func loadLatency(configDir string) (savedLatency, bool) {
+	if configDir == "" {
+		return savedLatency{}, false // nothing can have been saved
+	}
 	data, err := os.ReadFile(latencyPath(configDir))
 	var saved savedLatency
 	if err != nil || json.Unmarshal(data, &saved) != nil || saved.LatencyMs <= 0 {
-		return 0, false
+		return savedLatency{}, false
 	}
-	return time.Duration(saved.LatencyMs) * time.Millisecond, true
+	if saved.StreamBufferMs != nil && *saved.StreamBufferMs < 0 {
+		return savedLatency{}, false
+	}
+	return saved, true
 }
