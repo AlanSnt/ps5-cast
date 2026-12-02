@@ -62,18 +62,19 @@ type calibrator struct {
 	streamBuffer time.Duration
 	// measure replaces listening to OBS, in tests.
 	measure func(context.Context, *obsClient) (time.Duration, error)
-
 	mu      sync.Mutex
 	obs     *obsClient // nil while OBS is not connected
 	obsCtx  context.Context
+	apply   func(context.Context, syncDelay) error // hands a new result to OBS
 	running bool
 	current calibrationStatus
 }
 
-// connected lends the calibrator the OBS connection until ctx ends.
-func (c *calibrator) connected(ctx context.Context, obs *obsClient) {
+// connected lends the calibrator the OBS connection until ctx ends, with how
+// to apply a new result to it (nil: leave OBS alone).
+func (c *calibrator) connected(ctx context.Context, obs *obsClient, apply func(context.Context, syncDelay) error) {
 	c.mu.Lock()
-	c.obs, c.obsCtx = obs, ctx
+	c.obs, c.obsCtx, c.apply = obs, ctx, apply
 	c.mu.Unlock()
 	<-ctx.Done()
 	c.mu.Lock()
@@ -94,7 +95,7 @@ func (c *calibrator) start() error {
 		return errCalibrationRunning
 	}
 	c.running = true
-	go c.run(c.obsCtx, c.obs)
+	go c.run(c.obsCtx, c.obs, c.apply)
 	return nil
 }
 
@@ -135,7 +136,7 @@ func (c *calibrator) set(status calibrationStatus) {
 	c.current = status
 }
 
-func (c *calibrator) run(ctx context.Context, obs *obsClient) {
+func (c *calibrator) run(ctx context.Context, obs *obsClient, apply func(context.Context, syncDelay) error) {
 	defer func() {
 		c.mu.Lock()
 		c.running = false
@@ -163,8 +164,14 @@ func (c *calibrator) run(ctx context.Context, obs *obsClient) {
 		c.fail(err)
 		return
 	}
-	c.set(calibrationStatus{State: "done", LatencyMs: latency.Milliseconds()})
 	log.Printf("Calibration: the PS5 reaches OBS %d ms after the PC microphone (saved)", latency.Milliseconds())
+	done := calibrationStatus{State: "done", LatencyMs: latency.Milliseconds()}
+	if apply != nil {
+		if err := apply(ctx, c.syncDelay()); err != nil {
+			done.Message = "not every microphone and webcam could be delayed in OBS: " + err.Error()
+		}
+	}
+	c.set(done)
 }
 
 func (c *calibrator) listen(ctx context.Context, obs *obsClient) (time.Duration, error) {

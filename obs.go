@@ -316,7 +316,7 @@ func findOBS(option, configDir, envPassword string) obsTarget {
 
 // watchOBS keeps ps5cast connected to OBS until ctx ends: it tries every
 // obsRetryEvery, quietly, and hands each new connection to ready, whose
-// context ends with the connection.
+// context ends with the connection. The connection closes once ready returns.
 func watchOBS(ctx context.Context, target func() obsTarget, ready func(context.Context, *obsClient)) {
 	var lastProblem string // told once, until it changes or a connection succeeds
 	for {
@@ -346,13 +346,18 @@ func watchOBS(ctx context.Context, target func() obsTarget, ready func(context.C
 		lastProblem = ""
 		log.Printf("OBS connected at %s (obs-websocket %s)", where.addr, client.version)
 		connCtx, stop := context.WithCancel(ctx)
-		go ready(connCtx, client)
+		readyDone := make(chan struct{})
+		go func() {
+			defer close(readyDone)
+			ready(connCtx, client)
+		}()
 		select {
 		case <-client.done():
 			log.Print("OBS disconnected: ps5cast will reconnect when it is back")
 		case <-ctx.Done():
 		}
 		stop()
+		<-readyDone // ready may still talk to OBS to undo what it did
 		client.Close()
 		select { // OBS shutting down may let ps5cast in and drop it at once
 		case <-ctx.Done():

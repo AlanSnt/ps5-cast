@@ -90,6 +90,14 @@ Your voice reaches OBS at once, the game a moment later: it went through the PS5
 
 ps5cast listens to OBS's sound meters while you clap, and finds how much later the claps come from the PS5 than from your microphone. The PS5 microphone can then go off again. The precision is about 50 ms, the rate OBS reports its meters at. The result is saved (`ps5cast/latency.json` in your user settings folder) and kept until the next calibration; a failed one keeps the previous result. It includes the `/stream.flv` buffer: started later with another `-stream-buffer`, ps5cast adds the difference, so there is no need to calibrate again.
 
+ps5cast applies the delay in OBS when it connects and after every calibration:
+- every microphone (Audio Input Capture) gets it as its **Sync Offset** (Advanced Audio Properties);
+- every webcam (Video Capture Device) gets a **"ps5cast sync"** filter of kind Video Delay (Async), which also delays the webcam's own sound. ps5cast adds it once and then only updates it. It holds the webcam's pictures in memory: about 250 MB per second of delay for a 1080p60 webcam. On macOS, use "Video Capture Device", not "Video Capture Device (fast)": the fast one cannot be delayed.
+
+When ps5cast quits, it puts every microphone's own offset back and removes its filters, so that OBS without ps5cast has no late voice. A microphone or webcam added to OBS while ps5cast runs is delayed at the next calibration or connection.
+
+Left as they are: desktop audio (a Discord call is heard live, so ahead of the game), browser sources (alerts) and images. And a scene you switch to by hand changes at once, while the game in it is a moment behind: switch a beat later, or keep the switch for moments where the game is still.
+
 Without a calibration, ps5cast estimates the delay: the stream buffer plus 400 ms for the PS5's encoding, the network and OBS. The console says which one it uses when OBS connects ("1400 ms (estimated…)" or "1380 ms (measured)"), and the calibration page shows it too.
 
 ## Options

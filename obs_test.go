@@ -362,3 +362,29 @@ func TestOBSOptionIsChecked(t *testing.T) {
 		}
 	}
 }
+
+// On quitting, ps5cast still talks to OBS to put its delays back: the
+// connection closes only once that is done.
+func TestWatchOBSLetsReadyFinishBeforeClosing(t *testing.T) {
+	consoleDuring(t)
+	addr := startFakeOBS(t, &fakeOBS{answers: map[string]any{"GetVersion": map[string]string{"obsVersion": "31"}}})
+	ctx, cancel := context.WithCancel(context.Background())
+	connected := make(chan struct{})
+	afterQuit := make(chan error, 1)
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		watchOBS(ctx, func() obsTarget { return obsTarget{addr: addr, enabled: true} }, func(ctx context.Context, c *obsClient) {
+			close(connected)
+			<-ctx.Done()
+			afterQuit <- c.call(context.Background(), "GetVersion", nil, nil)
+		})
+	}()
+
+	<-connected
+	cancel()
+	<-finished
+	if err := <-afterQuit; err != nil {
+		t.Errorf("a call after quitting failed: %v", err)
+	}
+}

@@ -58,3 +58,11 @@ Automated scenarios run with `go test -race ./...`. End-to-end scenarios publish
 | DLY-9 | Test | Saved with a buffer under 1 ms (0), started with 3 s; a negative saved buffer | 4500 ms measured; the file is not used |
 | DLY-5 | End-to-end | Start without a calibration, `-stream-buffer 2s`, then `GET /calibration` | `"delay":{"ms":2400,"measured":false}` |
 | DLY-6 | Manual | Calibrate a few times on real hardware (CAL-10), compare the measures with the estimate | Replace `estimatedBeyondBuffer` by the median of the measures, minus the buffer |
+| APL-1 | Test | Apply 1400 ms to an OBS with two mics, desktop audio, a Windows and a macOS webcam, a macOS "fast" webcam, and the PS5 source | Both mics get a 1400 ms sync offset; both webcams a "ps5cast sync" Video Delay (Async) filter of 1400 ms; the fast webcam and the rest untouched |
+| APL-2 | Test | Apply 1400 ms, then 900 ms | One filter per webcam, now 900 ms; mics at 900 ms |
+| APL-3 | Test | OBS refuses one mic's offset | The others are delayed all the same; the error is reported |
+| APL-4 | Test | A webcam already has a Color Correction filter named "ps5cast sync" | Reported, left unchanged |
+| APL-5 | Test | A calibration succeeds, or fails; OBS refuses part of the new delay | Applied to OBS at once, or OBS left alone; the page says what OBS refused |
+| APL-7 | Test | Mics at 200 and 0 ms and a ps5cast filter left by a crash; apply twice, then quit | Offsets back to 200 and 0; no ps5cast filter left; the user's other filters kept |
+| APL-8 | Test | ps5cast quits while connected | The connection stays open until OBS is put back |
+| APL-6 | Manual | OBS with a mic and a webcam during a real PS5 broadcast, calibrated: say "top" while pressing a button that makes a sound in game, on camera | On the recording, the voice, the lips and the game sound line up (within a frame or two) |
