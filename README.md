@@ -1,6 +1,6 @@
 # ps5cast
 
-Show your PS5's video feed in a window on your PC (Windows, macOS or Linux), ready to share on Discord.
+Show your PS5's video feed in a window on your PC (Windows, macOS or Linux), ready to share on Discord, or stream it from OBS with your microphone and webcam in sync with the game ([streamer mode](#streamer-mode-obs)).
 No capture card, no Remote Play, no router setup.
 
 ## How it works
@@ -13,7 +13,7 @@ The PS5 believes it is broadcasting to Twitch:
 4. ps5cast serves it, without re-encoding, to:
    - **mpv**, if installed (a "PS5" window): the recommended way. It has the lowest latency and decodes on the GPU when it can, which keeps the picture in sync with the sound while Discord captures the window. When the window falls behind (busy PC, window being moved), it comes back to the live picture on its own: mpv plays slightly faster for a few seconds, and past about a second of delay the picture skips ahead. ffplay is used when mpv is missing;
    - **the built-in web page** `http://localhost:8080` (Chrome/Edge, about 200 ms of buffer, nothing to install);
-   - **OBS** through `http://<pc-ip>:8080/stream.flv`: a second behind, but never cut, so the latency stays the same all along;
+   - **OBS** through `http://<pc-ip>:8080/stream.flv`: a second behind, but never cut, so the latency stays the same all along (see [streamer mode](#streamer-mode-obs));
    - **VLC** (or anything that wants the live picture) through `http://<pc-ip>:8080/live.flv`.
 
 Nothing is sent to Twitch. The stream key is never displayed or stored.
@@ -57,48 +57,72 @@ At startup, a released binary asks GitHub for the latest stable release and prin
    - Primary DNS: the IP printed by ps5cast
    - Secondary DNS: `1.1.1.1` (Internet keeps working when the PC is off)
 5. Start a Twitch broadcast with the Create button.
-6. The mpv window (or the page) shows the game. In Discord: Share Your Screen → the "PS5" window, or the browser window.
+6. The mpv window (or the page) shows the game. In Discord: Share Your Screen → the "PS5" window, or the browser window. To stream from OBS instead, see [streamer mode](#streamer-mode-obs).
 
 Web page: click = enable sound (the browser starts muted), **f** fullscreen, **m** mute, **s** latency stats.
 Console: **Enter** restarts the mpv window, **c** then Enter starts the [sync calibration](#sync-calibration), **d** then Enter turns the [debug log](#debug-log) on or off, **Ctrl+C** quits.
 
-### OBS / VLC
-- OBS: once connected (see [below](#connection-to-obs)), ps5cast adds a **"PS5 (ps5cast)"** Media Source to the current scene, reading `/stream.flv`. In Studio Mode it goes to the preview scene, not on air. Move it, resize it, put it in other scenes, change its other settings: at every connection ps5cast only points it at the stream again and sets the few settings that keep its latency steady (no network buffering, reconnect after 1 s, never restarted or closed when the scene changes); it never adds it twice. Deleted, it comes back at the next connection: pass `-obs off` to keep your own source instead. Without the connection, add it by hand: Sources → **Media Source** → uncheck "Local File" → Input: `http://<pc-ip>:8080/stream.flv`.
-- VLC: Media → Open Network Stream → `http://<pc-ip>:8080/live.flv`.
+### VLC
+Media → Open Network Stream → `http://<pc-ip>:8080/live.flv`.
 
-The two addresses carry the same stream, sent two ways:
+## Streamer mode (OBS)
 
-| Address | Latency | When the network hiccups |
+To stream the PS5 from OBS with your own microphone and webcam, both in step with the game.
+
+ps5cast sends the stream two ways:
+
+| | Live (mpv window, web page, `/live.flv`) | Streamer (`/stream.flv`, for OBS) |
 |---|---|---|
-| `/live.flv` (and the mpv window, the web page) | as low as possible | the late pictures are skipped to stay live: the picture jumps |
-| `/stream.flv` | constant, `-stream-buffer` (1 s) after the fastest picture | nothing is skipped: the buffer absorbs the hiccup. After a stall longer than the buffer, the late pictures are sent at once, then the stream is back on its usual delay |
+| Latency | as low as possible | constant: `-stream-buffer` (1 s) after the fastest picture |
+| Network hiccup | the late pictures are skipped: the picture jumps, and stays live | nothing is skipped: the buffer absorbs it. After a stall longer than the buffer, the late pictures go out at once, then the stream is back on its usual delay |
+| Made for | playing on the PC, sharing on Discord | a clean stream, whose delay OBS can match |
 
-#### Connection to OBS
-ps5cast connects to OBS through its WebSocket server (OBS 30 or later; with OBS 28 or 29, set `PS5CAST_OBS_PASSWORD` as for another PC), to set it up for you:
-1. In OBS: Tools → **WebSocket Server Settings** → check **Enable WebSocket server**.
-2. That is all when OBS runs on the same PC: ps5cast reads the port and the password from OBS's own settings, the console says "OBS connected", and the PS5 source appears in the current scene. Started before OBS, ps5cast connects once OBS is there.
-3. OBS on another PC: start ps5cast with `-obs <obs-pc-ip>:4455` and put the password shown in OBS (Show Connect Info) in the `PS5CAST_OBS_PASSWORD` environment variable. ps5cast never takes it as an option, where other programs could read it, and never writes it anywhere.
+Your voice reaches OBS at once, the game a moment later: it went through the PS5's encoder, the network and that buffer. Because the streamer delay never moves, ps5cast can delay your microphone and webcam by exactly as much.
 
-To stream from OBS, use `/stream.flv`: since its latency does not move, the PC microphone and the webcam can be delayed by the same amount to stay in sync with the game.
+### Quick start
+1. OBS 30 or later: Tools → **WebSocket Server Settings** → check **Enable WebSocket server**.
+2. Start ps5cast on the same PC, and a broadcast on the PS5. The console says "OBS connected", and a **"PS5 (ps5cast)"** source appears in the current scene.
+3. Once: [calibrate](#sync-calibration) (3 claps).
 
-#### Sync calibration
-Your voice reaches OBS at once, the game a moment later: it went through the PS5's encoder, the network and the buffers. The calibration measures that moment:
+ps5cast then keeps your microphones and webcams in sync with the PS5, and puts them back as they were when it quits.
+
+### Connection to OBS
+ps5cast connects to OBS through its WebSocket server:
+- **OBS on the same PC** (`-obs auto`, the default): ps5cast reads the port and the password from OBS's own settings. Started before OBS, it connects once OBS is there, and again after OBS restarts.
+- **OBS on another PC**: start ps5cast with `-obs <obs-pc-ip>:4455` and put the password shown in OBS (Show Connect Info) in the `PS5CAST_OBS_PASSWORD` environment variable. Do the same with OBS 28 or 29, which keep the password where ps5cast does not read it. ps5cast never takes the password as an option, where other programs could read it, and never writes it anywhere.
+- **Not using OBS**: `-obs off`.
+
+### The PS5 source
+Once connected, ps5cast adds a **"PS5 (ps5cast)"** Media Source reading `/stream.flv` to the current scene; in Studio Mode, to the preview scene, not on air. Move it, resize it, put it in other scenes, change its other settings: at every connection ps5cast only points it at the stream again and sets the few settings that keep its latency steady (no network buffering, reconnect after 1 s, never restarted or closed when the scene changes); it never adds it twice. Deleted, it comes back at the next connection: pass `-obs off` to keep your own source instead.
+
+Without the connection, add it by hand: Sources → **Media Source** → uncheck "Local File" → Input: `http://<pc-ip>:8080/stream.flv`.
+
+### Sync calibration
+The calibration measures how much later the PS5 reaches OBS than your microphone:
 1. OBS is connected, with your microphone (Audio Input Capture) and the "PS5 (ps5cast)" source in it.
 2. On the PS5, turn the microphone on (the controller's is fine) and pause the game sound.
 3. Open `http://localhost:8080/calibrate.html` and click **Start**, or type **c** then Enter in the console.
 4. After the countdown, clap 3 times, 2 seconds apart, close to both microphones.
 
-ps5cast listens to OBS's sound meters while you clap, and finds how much later the claps come from the PS5 than from your microphone. The PS5 microphone can then go off again. The precision is about 50 ms, the rate OBS reports its meters at. The result is saved (`ps5cast/latency.json` in your user settings folder) and kept until the next calibration; a failed one keeps the previous result. It includes the `/stream.flv` buffer: started later with another `-stream-buffer`, ps5cast adds the difference, so there is no need to calibrate again.
+ps5cast listens to OBS's sound meters while you clap, and finds how much later the claps come from the PS5 than from your microphone. The PS5 microphone can then go off again. The precision is about 50 ms, the rate OBS reports its meters at.
 
-ps5cast applies the delay in OBS when it connects and after every calibration:
-- every microphone (Audio Input Capture) gets it as its **Sync Offset** (Advanced Audio Properties);
-- every webcam (Video Capture Device) gets a **"ps5cast sync"** filter of kind Video Delay (Async), which also delays the webcam's own sound. ps5cast adds it once and then only updates it. It holds the webcam's pictures in memory: about 250 MB per second of delay for a 1080p60 webcam. On macOS, use "Video Capture Device", not "Video Capture Device (fast)": the fast one cannot be delayed.
+The result is saved (`ps5cast/latency.json` in your user settings folder) and applied at once; a failed calibration keeps the previous result. It includes the `/stream.flv` buffer: started later with another `-stream-buffer`, ps5cast adds the difference, so there is no need to calibrate again.
+
+Without a calibration, ps5cast estimates the delay: the stream buffer plus 400 ms for the PS5's encoding, the network and OBS. The console says which one it uses ("1400 ms (estimated…)" or "1380 ms (measured)"), and the calibration page shows it too.
+
+### What ps5cast changes in OBS
+When it connects and after every calibration:
+- every microphone (Audio Input Capture) gets the delay as its **Sync Offset** (Advanced Audio Properties);
+- every webcam (Video Capture Device) gets a **"ps5cast sync"** filter of kind Video Delay (Async), which also delays the webcam's own sound. ps5cast adds it once, then only updates it.
 
 When ps5cast quits, it puts every microphone's own offset back and removes its filters, so that OBS without ps5cast has no late voice. A microphone or webcam added to OBS while ps5cast runs is delayed at the next calibration or connection.
 
-Left as they are: desktop audio (a Discord call is heard live, so ahead of the game), browser sources (alerts) and images. And a scene you switch to by hand changes at once, while the game in it is a moment behind: switch a beat later, or keep the switch for moments where the game is still.
-
-Without a calibration, ps5cast estimates the delay: the stream buffer plus 400 ms for the PS5's encoding, the network and OBS. The console says which one it uses when OBS connects ("1400 ms (estimated…)" or "1380 ms (measured)"), and the calibration page shows it too.
+### Limits
+- **Scene switches**: a scene you switch to by hand changes at once, while the game in it is a moment behind. Switch a beat later, or while the game is still.
+- **Not delayed**: desktop audio (a Discord call is heard live, so ahead of the game), browser sources (alerts) and images.
+- **Webcam memory**: the delay holds the webcam's pictures in memory, about 250 MB per second of delay for a 1080p60 webcam.
+- **macOS**: use "Video Capture Device", not "Video Capture Device (fast)": the fast one cannot be delayed.
+- **Long Wi-Fi stalls**: a stall longer than `-stream-buffer` still shows in OBS, then the stream comes back on its usual delay. A PS5 on Wi-Fi may need `-stream-buffer 2s` or more; no need to calibrate again.
 
 ## Options
 
@@ -167,6 +191,10 @@ The page in the browser does not report its own playback: with it, the `reader` 
 - **"OBS … refused the password" message**: set `PS5CAST_OBS_PASSWORD` to the password shown in OBS → Tools → WebSocket Server Settings → Show Connect Info.
 - **"Calibration failed: no clap heard from the PS5" message**: the PS5 microphone is off, or muted in the PS5's broadcast settings ("Include your voice in broadcasts"), or the PS5 source is not playing in OBS.
 - **"Calibration failed: the claps gave different delays" message**: other sounds got in the way. Pause the game, clap louder and further apart.
+- **"Calibration failed: a clap was heard on one side only" message**: a clap was too faint for one microphone, or came before the countdown ended. Clap louder, after "clap now".
+- **"Calibration failed: OBS has no microphone source" message**: add your microphone to OBS as an Audio Input Capture; the calibration compares it with the PS5.
+- **"OBS: microphones and webcams delayed by …, except: …" message**: OBS refused some of them; the reason follows. "already has a … filter named "ps5cast sync"" means one of your filters took that name: rename it.
+- **Voice or webcam still out of step with the game**: calibrate again (the Wi-Fi, the PS5's video settings or OBS may have changed), with the game paused. If the gap comes and goes, the PS5's connection stalls: raise `-stream-buffer`.
 - **"host not allowed" (403) on the web page or in OBS**: open it with `localhost` or the PC's IP address. The console prints the refused name. A machine name such as `my-pc.local` is refused on purpose: it is what stops another website from reading the stream through DNS rebinding.
 - **Nothing at all**: check the PC's firewall (inbound ports 53 UDP/TCP and 1935 TCP; private profile on Windows).
 
