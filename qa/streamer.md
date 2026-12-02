@@ -31,3 +31,9 @@ Automated scenarios run with `go test -race ./...`. End-to-end scenarios publish
 | OBS-13 | Test | `-obs` set to `auto`, `off`, `host:port`, empty, `OFF`, a host without a port | Only the first three are accepted |
 | OBS-9 | End-to-end | Start ps5cast without OBS for 12 s, then with `-obs off` | One "OBS not reachable at 127.0.0.1:4455" line; nothing about OBS with `-obs off` |
 | OBS-10 | Manual | OBS 30+ on the same PC, WebSocket server on with a password; start ps5cast, then close and reopen OBS | "OBS connected", then "OBS disconnected", then "OBS connected" again, without any setting |
+| SRC-1 | Test | Connect to an OBS without the PS5 source | "PS5 (ps5cast)" is created as a Media Source in the current scene, reading `/stream.flv` with no buffering, a 1 s reconnect, and no restart or close on scene changes |
+| SRC-2 | Test | The same with an obs-websocket that only sends `currentProgramSceneName` | Created in that scene |
+| SRC-3 | Test | Connect twice to an OBS that already has the source, pointing to an old URL, with a color range set by the user | Never created; its URL and latency settings are set again; the color range stays |
+| SRC-4 | Test | OBS has no current scene, or refuses the settings for another reason than a missing source | An error is reported, nothing is created |
+| SRC-5 | Test | URL given to OBS on this PC, on another PC, with a loopback-only web server, with `-http ""` | `http://127.0.0.1:…`, the LAN address, the loopback address, none |
+| SRC-6 | Manual | OBS 30+ on the same PC, during a real PS5 broadcast | The source appears and shows the game; moving it to another scene then reconnecting ps5cast leaves it where it is |
