@@ -28,14 +28,19 @@
     <li>On the PS5, turn the microphone on (the controller's is fine) and pause the game sound.</li>
     <li>Start, then clap 3 times, 2 seconds apart, close to both microphones.</li>
   </ol>
+  <p id="delay"></p>
   <button id="start">Start the calibration</button>
   <div id="status" role="status" aria-live="polite"></div>
 </main>
 <script>
 const button = document.getElementById('start');
 const status = document.getElementById('status');
+const delay = document.getElementById('delay');
 
 function show(s) {
+  delay.textContent = s.delay.measured
+    ? `Current delay: ${s.delay.ms} ms, measured.`
+    : `Current delay: ${s.delay.ms} ms, estimated. A calibration measures it.`;
   status.className = s.state;
   button.disabled = s.state === 'countdown' || s.state === 'listening';
   status.textContent = {
