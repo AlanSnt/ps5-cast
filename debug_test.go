@@ -142,12 +142,12 @@ func TestConsoleCommands(t *testing.T) {
 	log.SetOutput(debug.Writer("log"))
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 
-	obey("d", sink, debug)
+	obey("d", sink, debug, &calibrator{})
 	if !debug.Active() {
 		t.Fatal("d did not turn the debug log on")
 	}
-	obey("big lag in the menu", sink, debug)
-	obey(" d ", sink, debug)
+	obey("big lag in the menu", sink, debug, &calibrator{})
+	obey(" d ", sink, debug, &calibrator{})
 	if debug.Active() {
 		t.Error("d did not turn the debug log off")
 	}

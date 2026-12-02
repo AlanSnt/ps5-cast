@@ -38,3 +38,14 @@ Automated scenarios run with `go test -race ./...`. End-to-end scenarios publish
 | SRC-4 | Test | OBS has no current scene, or already has a Browser source named "PS5 (ps5cast)" | An error naming the problem; nothing is created or changed |
 | SRC-5 | Test | URL given to OBS with `-obs auto`, `127.0.0.1:4455`, `localhost:4460`, another PC, another PC with a loopback-only web server, `-http ""` | `http://127.0.0.1:…` for the first three, the LAN address, none, none |
 | SRC-6 | Manual | OBS 30+ on the same PC, during a real PS5 broadcast | The source appears and shows the game; moving it to another scene then reconnecting ps5cast leaves it where it is |
+| CAL-1 | Test | OBS reports claps on the PC mic at 1, 3, 5 s and from the PS5 0.8 s or 2.5 s later, or two claps only, or one PS5 report a sample early | 800 ms, 2.5 s, 800 ms, 800 ms |
+| CAL-2 | Test | The same with game sound raising the PS5 floor, or a faint sound on the mic | 800 ms |
+| CAL-3 | Test | Nothing on the PC mic; nothing from the PS5; one clap; claps that do not line up; PS5 claps 3.5 s later; a PS5 clap lost; a clap during the countdown heard only from the PS5; PS5 claps in the same report as the PC's | Each error says why; never a latency shifted by a clap, never 0 |
+| CAL-4 | Test | Listen to a fake OBS with two mics, desktop audio and the PS5 source | The loudest mic and the PS5, by the peak before the fader; desktop audio ignored; meters subscribed, then unsubscribed |
+| CAL-5 | Test | Calibrate with no microphone source in OBS | "OBS has no microphone source" |
+| CAL-6 | Test | Calibrate successfully, then fail with a latency saved before | The result is saved; a failure keeps the earlier one |
+| CAL-7 | Test | Start without OBS, twice at once, then again after one | Refused (the status says why), refused, started |
+| CAL-8 | Test | `POST /calibrate` from another site, from the page, without Origin; `GET /calibration` | 403; the others start it (503 here: no OBS); the status says why it did not start |
+| CAL-11 | Test | Banner with `-obs off` | No calibration line |
+| CAL-9 | End-to-end | Start ps5cast without OBS; open `/calibrate.html`, POST `/calibrate` from the page and from another origin, type `c` | 200, 503 "OBS is not connected", 403, the console says why |
+| CAL-10 | Manual | OBS with a mic and the PS5 source, PS5 mic on, game paused: calibrate from the page, then from the console | Both report about the same latency (within 100 ms); `latency.json` holds the last one |

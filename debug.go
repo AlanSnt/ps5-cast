@@ -202,12 +202,16 @@ func (d *debugLog) note(source, measure string) {
 	}
 }
 
-func obey(typed string, sink *Sink, debug *debugLog) {
+func obey(typed string, sink *Sink, debug *debugLog, calib *calibrator) {
 	switch typed = strings.TrimSpace(typed); strings.ToLower(typed) {
 	case "":
 		sink.Reopen()
 	case "d":
 		debug.Toggle()
+	case "c":
+		if err := calib.start(); err != nil {
+			log.Printf("Calibration: %v", err)
+		}
 	default:
 		log.Printf("note: %s", typed)
 	}

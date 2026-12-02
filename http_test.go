@@ -90,7 +90,7 @@ func TestStalledViewerIsReleased(t *testing.T) {
 // A DNS-rebinding page reaches the server through its own domain name: only
 // requests addressed to localhost or to an IP address may be served.
 func TestOnlyLocalhostAndIPHostsAreServed(t *testing.T) {
-	srv, bound, err := StartHTTP("127.0.0.1:0", NewSink("none", ""), time.Second)
+	srv, bound, err := StartHTTP("127.0.0.1:0", NewSink("none", ""), time.Second, &calibrator{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestOnlyLocalhostAndIPHostsAreServed(t *testing.T) {
 // A browser always sends a Host header, so a request without one cannot come
 // from a rebinding page: old HTTP/1.0 clients keep working.
 func TestRequestWithoutHostIsServed(t *testing.T) {
-	srv, bound, err := StartHTTP("127.0.0.1:0", NewSink("none", ""), time.Second)
+	srv, bound, err := StartHTTP("127.0.0.1:0", NewSink("none", ""), time.Second, &calibrator{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestRequestWithoutHostIsServed(t *testing.T) {
 
 // OBS and VLC never show the body of a 403: the console must say why.
 func TestRefusedHostIsLoggedOnce(t *testing.T) {
-	srv, bound, err := StartHTTP("127.0.0.1:0", NewSink("none", ""), time.Second)
+	srv, bound, err := StartHTTP("127.0.0.1:0", NewSink("none", ""), time.Second, &calibrator{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +221,7 @@ func TestViewerJoiningMidStreamGetsADecodableStream(t *testing.T) {
 func TestStreamViewerGetsFramesAfterTheBuffer(t *testing.T) {
 	const buffer = 200 * time.Millisecond
 	sink := liveSink(t)
-	srv, bound, err := StartHTTP("127.0.0.1:0", sink, buffer)
+	srv, bound, err := StartHTTP("127.0.0.1:0", sink, buffer, &calibrator{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,5 +250,49 @@ func TestStreamViewerGetsFramesAfterTheBuffer(t *testing.T) {
 	}
 	if waited := time.Since(sent); waited < buffer || waited > buffer+time.Second {
 		t.Errorf("the keyframe came %s after it arrived, want about %s", waited, buffer)
+	}
+}
+
+// Another website open in the browser must not start a calibration: it would
+// change the OBS sync behind the user's back.
+func TestCalibrationStartsOnlyFromThePageItself(t *testing.T) {
+	srv, bound, err := StartHTTP("127.0.0.1:0", NewSink("none", ""), time.Second, &calibrator{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	base := "http://" + bound.String()
+
+	for origin, want := range map[string]int{
+		"https://evil.example": http.StatusForbidden,
+		base:                   http.StatusServiceUnavailable, // allowed, but OBS is not connected
+		"":                     http.StatusServiceUnavailable,
+	} {
+		request, _ := http.NewRequest("POST", base+"/calibrate", nil)
+		if origin != "" {
+			request.Header.Set("Origin", origin)
+		}
+		resp, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("Origin %q: status = %d, want %d", origin, resp.StatusCode, want)
+		}
+		if want == http.StatusServiceUnavailable && !strings.Contains(string(body), "OBS is not connected") {
+			t.Errorf("Origin %q: body = %q, want the reason", origin, body)
+		}
+	}
+
+	resp, err := http.Get(base + "/calibration")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if !strings.Contains(string(body), `"state":"failed"`) || !strings.Contains(string(body), "OBS is not connected") {
+		t.Errorf("/calibration = %s, want the failure the page asked for", body)
 	}
 }

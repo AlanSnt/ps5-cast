@@ -60,7 +60,7 @@ At startup, a released binary asks GitHub for the latest stable release and prin
 6. The mpv window (or the page) shows the game. In Discord: Share Your Screen → the "PS5" window, or the browser window.
 
 Web page: click = enable sound (the browser starts muted), **f** fullscreen, **m** mute, **s** latency stats.
-Console: **Enter** restarts the mpv window, **d** then Enter turns the [debug log](#debug-log) on or off, **Ctrl+C** quits.
+Console: **Enter** restarts the mpv window, **c** then Enter starts the [sync calibration](#sync-calibration), **d** then Enter turns the [debug log](#debug-log) on or off, **Ctrl+C** quits.
 
 ### OBS / VLC
 - OBS: once connected (see [below](#connection-to-obs)), ps5cast adds a **"PS5 (ps5cast)"** Media Source to the current scene, reading `/stream.flv`. In Studio Mode it goes to the preview scene, not on air. Move it, resize it, put it in other scenes, change its other settings: at every connection ps5cast only points it at the stream again and sets the few settings that keep its latency steady (no network buffering, reconnect after 1 s, never restarted or closed when the scene changes); it never adds it twice. Deleted, it comes back at the next connection: pass `-obs off` to keep your own source instead. Without the connection, add it by hand: Sources → **Media Source** → uncheck "Local File" → Input: `http://<pc-ip>:8080/stream.flv`.
@@ -80,6 +80,15 @@ ps5cast connects to OBS through its WebSocket server (OBS 30 or later; with OBS 
 3. OBS on another PC: start ps5cast with `-obs <obs-pc-ip>:4455` and put the password shown in OBS (Show Connect Info) in the `PS5CAST_OBS_PASSWORD` environment variable. ps5cast never takes it as an option, where other programs could read it, and never writes it anywhere.
 
 To stream from OBS, use `/stream.flv`: since its latency does not move, the PC microphone and the webcam can be delayed by the same amount to stay in sync with the game.
+
+#### Sync calibration
+Your voice reaches OBS at once, the game a moment later: it went through the PS5's encoder, the network and the buffers. The calibration measures that moment:
+1. OBS is connected, with your microphone (Audio Input Capture) and the "PS5 (ps5cast)" source in it.
+2. On the PS5, turn the microphone on (the controller's is fine) and pause the game sound.
+3. Open `http://localhost:8080/calibrate.html` and click **Start**, or type **c** then Enter in the console.
+4. After the countdown, clap 3 times, 2 seconds apart, close to both microphones.
+
+ps5cast listens to OBS's sound meters while you clap, and finds how much later the claps come from the PS5 than from your microphone. The result is saved (`ps5cast/latency.json` in your user settings folder) and kept until the next calibration; a failed one keeps the previous result. The PS5 microphone can then go off again. Its precision is about 50 ms, the rate OBS reports its meters at.
 
 ## Options
 
@@ -146,6 +155,8 @@ The page in the browser does not report its own playback: with it, the `reader` 
 - **"OBS: cannot set up the PS5 source" message**: OBS refused to create or update the source; the reason follows. "OBS already has a … named" means another kind of source took the name "PS5 (ps5cast)": rename it.
 - **"OBS: it cannot reach the web server" message**: OBS is on another PC while the web page is off (`-http ""`) or listens on loopback only (`-http 127.0.0.1:…`): start ps5cast with `-http :8080`.
 - **"OBS … refused the password" message**: set `PS5CAST_OBS_PASSWORD` to the password shown in OBS → Tools → WebSocket Server Settings → Show Connect Info.
+- **"Calibration failed: no clap heard from the PS5" message**: the PS5 microphone is off, or muted in the PS5's broadcast settings ("Include your voice in broadcasts"), or the PS5 source is not playing in OBS.
+- **"Calibration failed: the claps gave different delays" message**: other sounds got in the way. Pause the game, clap louder and further apart.
 - **"host not allowed" (403) on the web page or in OBS**: open it with `localhost` or the PC's IP address. The console prints the refused name. A machine name such as `my-pc.local` is refused on purpose: it is what stops another website from reading the stream through DNS rebinding.
 - **Nothing at all**: check the PC's firewall (inbound ports 53 UDP/TCP and 1935 TCP; private profile on Windows).
 

@@ -24,12 +24,16 @@ const (
 	opHello      = 0
 	opIdentify   = 1
 	opIdentified = 2
+	opReidentify = 3
+	opEvent      = 5
 	opRequest    = 6
 	opResponse   = 7
 
 	obsDefaultPort = 4455
 
 	obsResourceNotFound = 600 // a request status code
+
+	obsVolumeMeters = 1 << 16 // the InputVolumeMeters event subscription
 )
 
 var (
@@ -78,6 +82,11 @@ type obsResponse struct {
 	ResponseData json.RawMessage `json:"responseData"`
 }
 
+type obsEvent struct {
+	EventType string          `json:"eventType"`
+	EventData json.RawMessage `json:"eventData"`
+}
+
 // obsAuthentication answers OBS's challenge without sending the password.
 func obsAuthentication(password, salt, challenge string) string {
 	secret := sha256.Sum256([]byte(password + salt))
@@ -94,6 +103,10 @@ type obsClient struct {
 	mu      sync.Mutex
 	nextID  int
 	pending map[string]chan obsResponse
+
+	// events gets the events subscribed to; when nobody reads them fast
+	// enough, the newest are dropped.
+	events chan obsEvent
 
 	closed chan struct{}
 	once   sync.Once
@@ -113,7 +126,7 @@ func dialOBS(ctx context.Context, addr, password string) (*obsClient, error) {
 		ws.Close()
 		return nil, err
 	}
-	client := &obsClient{ws: ws, version: version, pending: map[string]chan obsResponse{}, closed: make(chan struct{})}
+	client := &obsClient{ws: ws, version: version, pending: map[string]chan obsResponse{}, events: make(chan obsEvent, 64), closed: make(chan struct{})}
 	go client.read()
 	return client, nil
 }
@@ -173,6 +186,16 @@ func (c *obsClient) read() {
 		var message obsMessage
 		if err := websocket.JSON.Receive(c.ws, &message); err != nil {
 			return
+		}
+		if message.Op == opEvent {
+			var event obsEvent
+			if json.Unmarshal(message.D, &event) == nil {
+				select {
+				case c.events <- event:
+				default:
+				}
+			}
+			continue
 		}
 		if message.Op != opResponse {
 			continue
@@ -234,6 +257,11 @@ func (c *obsClient) call(ctx context.Context, requestType string, data, out any)
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// subscribe replaces the events OBS sends: a mask of event subscriptions.
+func (c *obsClient) subscribe(mask int) error {
+	return sendOBS(c.ws, opReidentify, map[string]int{"eventSubscriptions": mask})
 }
 
 func (c *obsClient) done() <-chan struct{} { return c.closed }

@@ -42,7 +42,7 @@ func TestHTTPURLsFollowTheListeningAddress(t *testing.T) {
 }
 
 func TestStartHTTPReportsThePortItReallyGot(t *testing.T) {
-	srv, bound, err := StartHTTP("127.0.0.1:0", NewSink("none", ""), time.Second)
+	srv, bound, err := StartHTTP("127.0.0.1:0", NewSink("none", ""), time.Second, &calibrator{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestBannerDescribesWhatWillDisplayTheStream(t *testing.T) {
 		want, mustNotMentionIt []string
 	}{
 		{"ffplay", "ffplay", local, lan,
-			[]string{`window (ffplay) opens`, "Enter = restart the ffplay window", "d + Enter = debug log", "(or " + lan + " from another device)", lan + "/live.flv", "OBS       : " + lan + "/stream.flv"},
+			[]string{`window (ffplay) opens`, "Enter = restart the ffplay window", "d + Enter = debug log", "(or " + lan + " from another device)", lan + "/live.flv", "OBS       : " + lan + "/stream.flv", "OBS sync  : " + local + "/calibrate.html"},
 			[]string{"mpv"}},
 		{"browser only", "", local, lan,
 			[]string{"the stream plays in the browser", "Browser   : " + local, "d + Enter = debug log"},
@@ -71,11 +71,14 @@ func TestBannerDescribesWhatWillDisplayTheStream(t *testing.T) {
 		{"loopback only", "", "http://127.0.0.1:8080", "",
 			[]string{"http://127.0.0.1:8080/live.flv"},
 			[]string{"another device", "192.168.1.20:8080"}},
+		{"OBS off", "", local, lan,
+			[]string{lan + "/stream.flv"},
+			[]string{"OBS sync", "calibrate"}},
 		{"nothing to display", "", "", "",
 			[]string{"nothing displays the stream"},
 			[]string{"Browser", "OBS", "in the browser"}},
 	} {
-		got := banner(ip, tc.player, tc.local, tc.lan)
+		got := banner(ip, tc.player, tc.local, tc.lan, tc.name != "OBS off")
 		for _, s := range tc.want {
 			if !strings.Contains(got, s) {
 				t.Errorf("%s: banner misses %q:\n%s", tc.name, s, got)

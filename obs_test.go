@@ -32,7 +32,12 @@ type fakeOBS struct {
 	// handle, when set, answers instead of answers: responseData and status code.
 	handle   func(obsRequest) (any, int)
 	requests chan obsRequest
-	events   int // eventSubscriptions of the last Identify
+	events   int // eventSubscriptions of the Identify
+
+	// meters are the InputVolumeMeters inputs sent, one event each, once a
+	// Reidentify subscribes to them; reidentified gets every Reidentify's mask.
+	meters       [][]obsMeter
+	reidentified chan int
 }
 
 const fakeSalt, fakeChallenge = "salt", "challenge"
@@ -63,8 +68,23 @@ func (obs *fakeOBS) serve(ws *websocket.Conn) {
 	send(ws, opIdentified, map[string]int{"negotiatedRpcVersion": 1})
 
 	for {
+		var message obsMessage
+		if websocket.JSON.Receive(ws, &message) != nil {
+			return
+		}
+		if message.Op == opReidentify {
+			var reidentify struct{ EventSubscriptions int }
+			json.Unmarshal(message.D, &reidentify)
+			if obs.reidentified != nil {
+				obs.reidentified <- reidentify.EventSubscriptions
+			}
+			if reidentify.EventSubscriptions&obsVolumeMeters != 0 {
+				go obs.sendMeters(ws)
+			}
+			continue
+		}
 		var request obsRequest
-		if !receive(ws, opRequest, &request) {
+		if message.Op != opRequest || json.Unmarshal(message.D, &request) != nil {
 			return
 		}
 		obs.requests <- request
@@ -77,6 +97,13 @@ func (obs *fakeOBS) serve(ws *websocket.Conn) {
 			"requestType": request.RequestType, "requestId": request.RequestID,
 			"requestStatus": status, "responseData": answer,
 		})
+	}
+}
+
+func (obs *fakeOBS) sendMeters(ws *websocket.Conn) {
+	for _, inputs := range obs.meters {
+		send(ws, opEvent, map[string]any{"eventType": "InputVolumeMeters", "eventIntent": obsVolumeMeters, "eventData": map[string]any{"inputs": inputs}})
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 
