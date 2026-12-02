@@ -73,6 +73,12 @@ The two addresses carry the same stream, sent two ways:
 | `/live.flv` (and the mpv window, the web page) | as low as possible | the late pictures are skipped to stay live: the picture jumps |
 | `/stream.flv` | constant, `-stream-buffer` (1 s) after the fastest picture | nothing is skipped: the buffer absorbs the hiccup. After a stall longer than the buffer, the late pictures are sent at once, then the stream is back on its usual delay |
 
+#### Connection to OBS
+ps5cast connects to OBS through its WebSocket server (OBS 28 or later), to set it up for you:
+1. In OBS: Tools → **WebSocket Server Settings** → check **Enable WebSocket server**.
+2. That is all when OBS runs on the same PC: ps5cast reads the port and the password from OBS's own settings, and the console says "OBS connected". Started before OBS, ps5cast connects once OBS is there.
+3. OBS on another PC: start ps5cast with `-obs <obs-pc-ip>:4455` and put the password shown in OBS (Show Connect Info) in the `PS5CAST_OBS_PASSWORD` environment variable. ps5cast never takes it as an option, where other programs could read it, and never writes it anywhere.
+
 To stream from OBS, use `/stream.flv`: since its latency does not move, the PC microphone and the webcam can be delayed by the same amount to stay in sync with the game.
 
 ## Options
@@ -86,6 +92,7 @@ To stream from OBS, use `/stream.flv`: since its latency does not move, the PC m
 | `-http` | `:8080` | web page and HTTP-FLV stream (empty = disabled) |
 | `-open` | `auto` | open the page at startup: `auto` (if no mpv), `always`, `never` |
 | `-stream-buffer` | `1s` | how late `/stream.flv` runs, up to `10s`; a larger buffer absorbs longer network stalls (a PS5 on Wi-Fi) |
+| `-obs` | `auto` | OBS WebSocket server: `auto` (OBS on this PC), `host:port`, or `off`; the password goes in `PS5CAST_OBS_PASSWORD` |
 | `-record` | — | also record the stream to a `.flv` file; an existing file is never overwritten (`game-2.flv`, `game-3.flv`…) |
 | `-probe443` | `true` | listen on port 443 to detect an RTMPS attempt; pass `-probe443=false` if another program needs that port |
 | `-v` | off | log every DNS query, and why the check for a newer version failed |
@@ -135,6 +142,8 @@ The page in the browser does not report its own playback: with it, the `reader` 
 - **The picture shared in Discord freezes while the window is hidden**: mpv keeps drawing a window that is behind other windows or minimized; ffplay, and an mpv too old to know `--force-render`, do not: keep their window visible. Besides, Discord itself cannot capture a minimized window on Windows and macOS. Keep the window open, behind the game or on another screen.
 - **"attempts a TLS connection on :443" message**: the PS5 is trying RTMPS (encrypted), which cannot be intercepted. The domain logged just before must not be redirected: pass `-spoof` with the list of domains without that one.
 - **"… stopped reading the stream: disconnected" message**: a viewer (often OBS) took nothing while 32 MB of stream piled up: OBS frozen, or its source hidden with "Close file when inactive". It reconnects on its own once it reads again.
+- **"OBS not reachable at …" message**: OBS is closed, or its WebSocket server is off (Tools → WebSocket Server Settings). ps5cast keeps trying every 5 seconds without repeating the message; pass `-obs off` if you do not use OBS.
+- **"OBS … refused the password" message**: set `PS5CAST_OBS_PASSWORD` to the password shown in OBS → Tools → WebSocket Server Settings → Show Connect Info.
 - **"host not allowed" (403) on the web page or in OBS**: open it with `localhost` or the PC's IP address. The console prints the refused name. A machine name such as `my-pc.local` is refused on purpose: it is what stops another website from reading the stream through DNS rebinding.
 - **Nothing at all**: check the PC's firewall (inbound ports 53 UDP/TCP and 1935 TCP; private profile on Windows).
 
