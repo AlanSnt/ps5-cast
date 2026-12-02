@@ -1,0 +1,256 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"testing"
+	"time"
+)
+
+// meters builds what OBS reports every 50 ms for listen: quiet, except for
+// the claps heard by the PC mic at micClaps and from the PS5 at ps5Claps.
+func meters(listen time.Duration, micClaps, ps5Claps []time.Duration) []levelSample {
+	loudAt := func(claps []time.Duration, at time.Duration) float64 {
+		for _, clap := range claps {
+			if at >= clap && at < clap+100*time.Millisecond { // a clap rings for two reports
+				return 0.8
+			}
+		}
+		return 0.01 // room noise
+	}
+	var samples []levelSample
+	for at := time.Duration(0); at < listen; at += meterEvery {
+		samples = append(samples, levelSample{at: at, mic: loudAt(micClaps, at), ps5: loudAt(ps5Claps, at)})
+	}
+	return samples
+}
+
+func ms(values ...int) []time.Duration {
+	var durations []time.Duration
+	for _, v := range values {
+		durations = append(durations, time.Duration(v)*time.Millisecond)
+	}
+	return durations
+}
+
+func TestMeasureLatencyFromThreeClaps(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		mic, ps5 []time.Duration
+		want     time.Duration
+	}{
+		{"short delay", ms(1000, 3000, 5000), ms(1800, 3800, 5800), 800 * time.Millisecond},
+		{"longer than the gap between claps", ms(1000, 3000, 5000), ms(3500, 5500, 7500), 2500 * time.Millisecond},
+		{"one PS5 report a sample early", ms(1000, 3000, 5000), ms(1800, 3750, 5800), 800 * time.Millisecond},
+		{"two claps are enough", ms(1000, 3000), ms(1800, 3800), 800 * time.Millisecond},
+	} {
+		got, err := measureLatency(meters(10*time.Second, tc.mic, tc.ps5))
+		if err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+		} else if got != tc.want {
+			t.Errorf("%s: latency = %s, want %s", tc.name, got, tc.want)
+		}
+	}
+}
+
+// In a quiet room, a faint sound (a cough, a click) is not a clap.
+func TestMeasureLatencyIgnoresAFaintSound(t *testing.T) {
+	samples := meters(10*time.Second, ms(1000, 3000, 5000), ms(1800, 3800, 5800))
+	samples[10].mic = 0.06 // at 500 ms, six times the room noise
+	if got, err := measureLatency(samples); err != nil || got != 800*time.Millisecond {
+		t.Errorf("latency = %s, %v; want 800ms", got, err)
+	}
+}
+
+// Game sound left on raises the floor: a clap still stands out of it.
+func TestMeasureLatencyOverAMediumFloor(t *testing.T) {
+	samples := meters(10*time.Second, ms(1000, 3000, 5000), ms(1800, 3800, 5800))
+	for i := range samples {
+		samples[i].ps5 = max(samples[i].ps5, 0.15)
+	}
+	if got, err := measureLatency(samples); err != nil || got != 800*time.Millisecond {
+		t.Errorf("latency = %s, %v; want 800ms", got, err)
+	}
+}
+
+func TestMeasureLatencyFailsClearly(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		mic, ps5 []time.Duration
+		want     error
+	}{
+		{"nothing heard on the PC", nil, ms(1800, 3800, 5800), errNoClapOnPC},
+		{"nothing heard from the PS5 (its mic off)", ms(1000, 3000, 5000), nil, errNoClapFromPS5},
+		{"a single clap", ms(1000), ms(1800), errTooFewClaps},
+		{"claps that do not line up", ms(1000, 3000, 5000), ms(1200, 4500, 5300), errClapsDisagree},
+		{"the PS5 hears it more than 3 s later", ms(1000), ms(4500), errNoClapFromPS5},
+	} {
+		if _, err := measureLatency(meters(10*time.Second, tc.mic, tc.ps5)); !errors.Is(err, tc.want) {
+			t.Errorf("%s: error = %v, want %v", tc.name, err, tc.want)
+		}
+	}
+}
+
+// ps5cast listens to OBS's sound levels only while it calibrates: the loudest
+// PC microphone and the PS5 source, by their peak before OBS's volume fader.
+func TestListenToMetersReadsTheMicsAndThePS5(t *testing.T) {
+	levels := func(peak float64) [][]float64 { return [][]float64{{0, 0, peak}, {0, 0, peak / 2}} }
+	obs := &fakeOBS{
+		reidentified: make(chan int, 2),
+		answers: map[string]any{"GetInputList": map[string]any{"inputs": []map[string]any{
+			{"inputName": "Mic/Aux", "inputKind": "wasapi_input_capture"},
+			{"inputName": "Headset", "inputKind": "coreaudio_input_capture"},
+			{"inputName": "Desktop Audio", "inputKind": "wasapi_output_capture"},
+			{"inputName": obsSourceName, "inputKind": obsSourceKind},
+		}}},
+		meters: [][]obsMeter{
+			{{"Mic/Aux", levels(0.2)}, {"Headset", levels(0.5)}, {"Desktop Audio", levels(0.9)}, {obsSourceName, levels(0.3)}},
+			{{"Mic/Aux", levels(0.1)}}, // a source that is not active is not reported
+		},
+	}
+	client, err := dialOBS(context.Background(), startFakeOBS(t, obs), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	samples, err := listenToMeters(context.Background(), client, 200*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(samples) != 2 {
+		t.Fatalf("got %d samples, want 2: %v", len(samples), samples)
+	}
+	if samples[0].mic != 0.5 || samples[0].ps5 != 0.3 || samples[1].mic != 0.1 || samples[1].ps5 != 0 {
+		t.Errorf("samples = %+v, want mic 0.5 then 0.1, PS5 0.3 then 0", samples)
+	}
+	if samples[1].at <= samples[0].at {
+		t.Errorf("the samples are not in time order: %+v", samples)
+	}
+	for _, want := range []int{obsVolumeMeters, 0} {
+		if got := <-obs.reidentified; got != want {
+			t.Errorf("subscribed to %b, want %b (on, then off)", got, want)
+		}
+	}
+}
+
+func TestListenToMetersWithoutAMicrophone(t *testing.T) {
+	obs := &fakeOBS{answers: map[string]any{"GetInputList": map[string]any{"inputs": []map[string]any{
+		{"inputName": obsSourceName, "inputKind": obsSourceKind},
+	}}}}
+	client, err := dialOBS(context.Background(), startFakeOBS(t, obs), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	if _, err := listenToMeters(context.Background(), client, time.Millisecond); !errors.Is(err, errNoMicInOBS) {
+		t.Errorf("error = %v, want %v", err, errNoMicInOBS)
+	}
+}
+
+// fastCalibration makes a calibrator that counts down and listens at once,
+// measures with measure, and saves into a fresh folder.
+func fastCalibration(t *testing.T, measure func(context.Context, *obsClient) (time.Duration, error)) (*calibrator, string) {
+	t.Helper()
+	previous := calibrationCountdown
+	calibrationCountdown = 0
+	t.Cleanup(func() { calibrationCountdown = previous })
+	consoleDuring(t)
+	dir := t.TempDir()
+	return &calibrator{configDir: dir, measure: measure}, dir
+}
+
+func waitFor(t *testing.T, c *calibrator, state string) calibrationStatus {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if status := c.status(); status.State == state {
+			return status
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("calibration state = %+v, want %s", c.status(), state)
+	return calibrationStatus{}
+}
+
+func connectedCalibrator(t *testing.T, c *calibrator) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go c.connected(ctx, &obsClient{closed: make(chan struct{})})
+	deadline := time.Now().Add(5 * time.Second)
+	for c.start() == errCalibrationNoOBS {
+		if time.Now().After(deadline) {
+			t.Fatal("the calibrator never saw OBS connected")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestCalibrationSavesTheMeasuredLatency(t *testing.T) {
+	c, dir := fastCalibration(t, func(context.Context, *obsClient) (time.Duration, error) { return 790 * time.Millisecond, nil })
+	connectedCalibrator(t, c)
+
+	status := waitFor(t, c, "done")
+	if status.LatencyMs != 790 {
+		t.Errorf("status = %+v, want 790 ms", status)
+	}
+	saved, ok := loadLatency(dir)
+	if !ok || saved != 790*time.Millisecond {
+		t.Errorf("saved latency = %s, %t; want 790ms", saved, ok)
+	}
+}
+
+func TestCalibrationFailureKeepsTheSavedLatency(t *testing.T) {
+	c, dir := fastCalibration(t, func(context.Context, *obsClient) (time.Duration, error) { return 0, errNoClapFromPS5 })
+	if err := saveLatency(dir, 650*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	connectedCalibrator(t, c)
+
+	status := waitFor(t, c, "failed")
+	if status.Message != errNoClapFromPS5.Error() {
+		t.Errorf("message = %q, want the reason", status.Message)
+	}
+	if saved, _ := loadLatency(dir); saved != 650*time.Millisecond {
+		t.Errorf("saved latency = %s, want the earlier 650ms kept", saved)
+	}
+}
+
+func TestCalibrationNeedsOBSAndRunsOnce(t *testing.T) {
+	release := make(chan struct{})
+	c, _ := fastCalibration(t, func(context.Context, *obsClient) (time.Duration, error) { <-release; return time.Second, nil })
+	if err := c.start(); err != errCalibrationNoOBS {
+		t.Errorf("without OBS: error = %v, want %v", err, errCalibrationNoOBS)
+	}
+
+	connectedCalibrator(t, c)
+	if err := c.start(); err != errCalibrationRunning {
+		t.Errorf("while running: error = %v, want %v", err, errCalibrationRunning)
+	}
+	close(release)
+	waitFor(t, c, "done")
+	if err := c.start(); err != nil {
+		t.Errorf("after one: error = %v, want a new calibration", err)
+	}
+}
+
+func TestLatencyFileWithoutOrWithGarbage(t *testing.T) {
+	dir := t.TempDir()
+	if _, ok := loadLatency(dir); ok {
+		t.Error("a latency was read from a folder without one")
+	}
+	if err := saveLatency(dir, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	path := latencyPath(dir)
+	if err := os.WriteFile(path, []byte("{nope"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := loadLatency(dir); ok {
+		t.Error("a latency was read from a broken file")
+	}
+}
