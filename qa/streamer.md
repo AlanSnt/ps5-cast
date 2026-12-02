@@ -26,5 +26,8 @@ Automated scenarios run with `go test -race ./...`. End-to-end scenarios publish
 | OBS-6 | Test | `-obs auto` with OBS's `config.json` (port 4460, password), with `PS5CAST_OBS_PASSWORD` set, and `-obs 192.168.1.30:4455` with and without it | Port and password from OBS; the environment password wins; another PC never gets the local password |
 | OBS-7 | Test | No OBS settings, the server off in OBS, no password required | Port 4455; marked off; no password sent |
 | OBS-8 | Test | OBS starts after ps5cast | Connected once OBS is there; "OBS not reachable" and "OBS connected" are each logged once |
+| OBS-11 | Test | Something accepts ps5cast and drops it at once, for 300 ms with a 50 ms retry | A handful of connections, not a loop |
+| OBS-12 | Test | An OBS that requires a password never answers `Identify` in time | A timeout, not "refused the password" |
+| OBS-13 | Test | `-obs` set to `auto`, `off`, `host:port`, empty, `OFF`, a host without a port | Only the first three are accepted |
 | OBS-9 | End-to-end | Start ps5cast without OBS for 12 s, then with `-obs off` | One "OBS not reachable at 127.0.0.1:4455" line; nothing about OBS with `-obs off` |
 | OBS-10 | Manual | OBS 30+ on the same PC, WebSocket server on with a password; start ps5cast, then close and reopen OBS | "OBS connected", then "OBS disconnected", then "OBS connected" again, without any setting |

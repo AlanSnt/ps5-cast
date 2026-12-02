@@ -74,7 +74,7 @@ The two addresses carry the same stream, sent two ways:
 | `/stream.flv` | constant, `-stream-buffer` (1 s) after the fastest picture | nothing is skipped: the buffer absorbs the hiccup. After a stall longer than the buffer, the late pictures are sent at once, then the stream is back on its usual delay |
 
 #### Connection to OBS
-ps5cast connects to OBS through its WebSocket server (OBS 28 or later), to set it up for you:
+ps5cast connects to OBS through its WebSocket server (OBS 30 or later; with OBS 28 or 29, set `PS5CAST_OBS_PASSWORD` as for another PC), to set it up for you:
 1. In OBS: Tools → **WebSocket Server Settings** → check **Enable WebSocket server**.
 2. That is all when OBS runs on the same PC: ps5cast reads the port and the password from OBS's own settings, and the console says "OBS connected". Started before OBS, ps5cast connects once OBS is there.
 3. OBS on another PC: start ps5cast with `-obs <obs-pc-ip>:4455` and put the password shown in OBS (Show Connect Info) in the `PS5CAST_OBS_PASSWORD` environment variable. ps5cast never takes it as an option, where other programs could read it, and never writes it anywhere.
