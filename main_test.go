@@ -4,6 +4,7 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestIPFlagMustBeAnIPv4Address(t *testing.T) {
@@ -41,7 +42,7 @@ func TestHTTPURLsFollowTheListeningAddress(t *testing.T) {
 }
 
 func TestStartHTTPReportsThePortItReallyGot(t *testing.T) {
-	srv, bound, err := StartHTTP("127.0.0.1:0", NewSink("none", ""))
+	srv, bound, err := StartHTTP("127.0.0.1:0", NewSink("none", ""), time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +63,7 @@ func TestBannerDescribesWhatWillDisplayTheStream(t *testing.T) {
 		want, mustNotMentionIt []string
 	}{
 		{"ffplay", "ffplay", local, lan,
-			[]string{`window (ffplay) opens`, "Enter = restart the ffplay window", "d + Enter = debug log", "(or " + lan + " from another device)", lan + "/live.flv"},
+			[]string{`window (ffplay) opens`, "Enter = restart the ffplay window", "d + Enter = debug log", "(or " + lan + " from another device)", lan + "/live.flv", "OBS       : " + lan + "/stream.flv"},
 			[]string{"mpv"}},
 		{"browser only", "", local, lan,
 			[]string{"the stream plays in the browser", "Browser   : " + local, "d + Enter = debug log"},

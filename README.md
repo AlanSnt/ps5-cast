@@ -13,7 +13,8 @@ The PS5 believes it is broadcasting to Twitch:
 4. ps5cast serves it, without re-encoding, to:
    - **mpv**, if installed (a "PS5" window): the recommended way. It has the lowest latency and decodes on the GPU when it can, which keeps the picture in sync with the sound while Discord captures the window. When the window falls behind (busy PC, window being moved), it comes back to the live picture on its own: mpv plays slightly faster for a few seconds, and past about a second of delay the picture skips ahead. ffplay is used when mpv is missing;
    - **the built-in web page** `http://localhost:8080` (Chrome/Edge, about 200 ms of buffer, nothing to install);
-   - **OBS / VLC** through `http://<pc-ip>:8080/live.flv`.
+   - **OBS** through `http://<pc-ip>:8080/stream.flv`: a second behind, but never cut, so the latency stays the same all along;
+   - **VLC** (or anything that wants the live picture) through `http://<pc-ip>:8080/live.flv`.
 
 Nothing is sent to Twitch. The stream key is never displayed or stored.
 
@@ -62,8 +63,17 @@ Web page: click = enable sound (the browser starts muted), **f** fullscreen, **m
 Console: **Enter** restarts the mpv window, **d** then Enter turns the [debug log](#debug-log) on or off, **Ctrl+C** quits.
 
 ### OBS / VLC
-- OBS: Sources → **Media Source** → uncheck "Local File" → Input: `http://<pc-ip>:8080/live.flv`.
-- VLC: Media → Open Network Stream → the same URL.
+- OBS: Sources → **Media Source** → uncheck "Local File" → Input: `http://<pc-ip>:8080/stream.flv`.
+- VLC: Media → Open Network Stream → `http://<pc-ip>:8080/live.flv`.
+
+The two addresses carry the same stream, sent two ways:
+
+| Address | Latency | When the network hiccups |
+|---|---|---|
+| `/live.flv` (and the mpv window, the web page) | as low as possible | the late pictures are skipped to stay live: the picture jumps |
+| `/stream.flv` | constant, `-stream-buffer` (1 s) after the fastest picture | nothing is skipped: the buffer absorbs the hiccup. After a stall longer than the buffer, the late pictures are sent at once, then the stream is back on its usual delay |
+
+To stream from OBS, use `/stream.flv`: since its latency does not move, the PC microphone and the webcam can be delayed by the same amount to stay in sync with the game.
 
 ## Options
 
@@ -75,6 +85,7 @@ Console: **Enter** restarts the mpv window, **d** then Enter turns the [debug lo
 | `-player` | `auto` | `mpv`, `ffplay` or `none` |
 | `-http` | `:8080` | web page and HTTP-FLV stream (empty = disabled) |
 | `-open` | `auto` | open the page at startup: `auto` (if no mpv), `always`, `never` |
+| `-stream-buffer` | `1s` | how late `/stream.flv` runs, up to `10s`; a larger buffer absorbs longer network stalls (a PS5 on Wi-Fi) |
 | `-record` | — | also record the stream to a `.flv` file; an existing file is never overwritten (`game-2.flv`, `game-3.flv`…) |
 | `-probe443` | `true` | listen on port 443 to detect an RTMPS attempt; pass `-probe443=false` if another program needs that port |
 | `-v` | off | log every DNS query, and why the check for a newer version failed |
@@ -94,7 +105,7 @@ Every line starts with the date, the time to the millisecond, and where the meas
 |---|---|---|
 | `log` | — | the console messages, and your notes |
 | `stream` | 1 s | how the PS5's stream arrives: bitrate, pictures and keyframes received, `longest_gap` between two pictures, and `late`, how much later than the fastest picture the latest-coming one arrived. A Wi-Fi that stalls shows here |
-| `reader` | 1 s | for the mpv window and each viewer of the page: the stream it has not read yet (`waiting`), the timestamp of the last picture it was sent (`sent`), what was skipped to bring it back to the live picture (`dropped`) |
+| `reader` | 1 s | for the mpv window and each viewer of the page: the stream it has not read yet (`waiting`), the timestamp of the last picture it was sent (`sent`), what was skipped to bring it back to the live picture (`dropped`), and for `/stream.flv` the buffer it runs behind (`delay`): its `waiting` is normally about that much |
 | `mpv` | 1 s | from the mpv window: playback position (`pos`), speed, sound/picture offset (`avsync`), stream waiting in mpv, pictures per second, pictures dropped, GPU decoding in use (`hwdec`), whether the window is paused (`pause`), has the focus (`focused`) or is minimized (`minimized`), and mpv's own warnings |
 | `pc` | 1 s | CPU (average and busiest core), memory, and the traffic of the network interface the PS5 reaches the PC through (`down`/`up`, lost packets) |
 | `procs` | 5 s | the five programs that use the most CPU, plus mpv and ps5cast, as shares of one core (250% = two cores and a half) |
@@ -123,6 +134,7 @@ The page in the browser does not report its own playback: with it, the `reader` 
 - **The window is frozen, or stays late**: press **Enter** in the console. The window is restarted, so share it again in Discord. The console says "the player has stopped reading the stream (paused or frozen)" when mpv takes nothing anymore.
 - **The picture shared in Discord freezes while the window is hidden**: mpv keeps drawing a window that is behind other windows or minimized; ffplay, and an mpv too old to know `--force-render`, do not: keep their window visible. Besides, Discord itself cannot capture a minimized window on Windows and macOS. Keep the window open, behind the game or on another screen.
 - **"attempts a TLS connection on :443" message**: the PS5 is trying RTMPS (encrypted), which cannot be intercepted. The domain logged just before must not be redirected: pass `-spoof` with the list of domains without that one.
+- **"… stopped reading the stream: disconnected" message**: a viewer (often OBS) took nothing while 32 MB of stream piled up: OBS frozen, or its source hidden with "Close file when inactive". It reconnects on its own once it reads again.
 - **"host not allowed" (403) on the web page or in OBS**: open it with `localhost` or the PC's IP address. The console prints the refused name. A machine name such as `my-pc.local` is refused on purpose: it is what stops another website from reading the stream through DNS rebinding.
 - **Nothing at all**: check the PC's firewall (inbound ports 53 UDP/TCP and 1935 TCP; private profile on Windows).
 

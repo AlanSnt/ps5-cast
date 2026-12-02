@@ -98,7 +98,7 @@ func TestStreamStatsStartAgainAfterEachReport(t *testing.T) {
 }
 
 func TestQueueDescribesWhatTheReaderHasNotRead(t *testing.T) {
-	queue := newLiveQueue("the player")
+	queue := newLiveQueue("the player", 0)
 	for _, tag := range []flvTag{
 		{tagVideo, 0, videoConfig},
 		{tagVideo, 1000, picture(true, 1)},
@@ -109,7 +109,7 @@ func TestQueueDescribesWhatTheReaderHasNotRead(t *testing.T) {
 		}
 	}
 
-	want := `"the player" waiting=400ms/0KB sent=1400ms dropped=0ms state=not started`
+	want := `"the player" waiting=400ms/0KB sent=1400ms dropped=0ms delay=0ms state=not started`
 	if got := queue.describe(); got != want {
 		t.Errorf("report = %q, want %q", got, want)
 	}
@@ -118,7 +118,7 @@ func TestQueueDescribesWhatTheReaderHasNotRead(t *testing.T) {
 	queue.writeTag(flvTag{tagVideo, 3000, picture(true, 3)})
 	queue.writeTag(flvTag{tagVideo, 4000, picture(true, 4)})
 
-	want = `"the player" waiting=0ms/0KB sent=3000ms dropped=1000ms state=behind`
+	want = `"the player" waiting=0ms/0KB sent=3000ms dropped=1000ms delay=0ms state=behind`
 	if got := queue.describe(); got != want {
 		t.Errorf("report after a drop = %q, want %q", got, want)
 	}
@@ -132,7 +132,7 @@ func TestSinkReportsTheStreamAndItsReaders(t *testing.T) {
 	sink.BeginStream()
 	t.Cleanup(sink.Close)
 	for _, viewer := range []string{"HTTP viewer 10.0.0.9:5000", "HTTP viewer 10.0.0.2:5000"} {
-		if _, ok := sink.AddClient(viewer); !ok {
+		if _, ok := sink.AddClient(viewer, 0); !ok {
 			t.Fatalf("%s was refused", viewer)
 		}
 	}

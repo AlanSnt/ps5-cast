@@ -18,9 +18,10 @@ var webFS embed.FS
 
 // StartHTTP serves:
 //   - /          player page (browser, fullscreen, to share on Discord)
-//   - /live.flv  the stream as HTTP-FLV (OBS "Media Source", VLC, mpv…)
-//   - /status    {"live":true|false}
-func StartHTTP(addr string, sink *Sink) (*http.Server, *net.TCPAddr, error) {
+//   - /live.flv    the stream as HTTP-FLV, as live as possible (VLC, mpv…)
+//   - /stream.flv  the stream as HTTP-FLV, never cut, streamDelay late (OBS)
+//   - /status      {"live":true|false}
+func StartHTTP(addr string, sink *Sink, streamDelay time.Duration) (*http.Server, *net.TCPAddr, error) {
 	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServerFS(mustSub(webFS, "web")))
 	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) {
@@ -29,7 +30,10 @@ func StartHTTP(addr string, sink *Sink) (*http.Server, *net.TCPAddr, error) {
 		fmt.Fprintf(w, `{"live":%t}`, sink.Active())
 	})
 	mux.HandleFunc("GET /live.flv", func(w http.ResponseWriter, r *http.Request) {
-		serveFLV(w, r, sink)
+		serveFLV(w, r, sink, 0)
+	})
+	mux.HandleFunc("GET /stream.flv", func(w http.ResponseWriter, r *http.Request) {
+		serveFLV(w, r, sink, streamDelay)
 	})
 
 	l, err := net.Listen("tcp4", addr)
@@ -64,14 +68,15 @@ func localHostsOnly(next http.Handler) http.Handler {
 // flvWriteTimeout is how long a viewer may accept no data before it is disconnected.
 var flvWriteTimeout = 10 * time.Second
 
-func serveFLV(w http.ResponseWriter, r *http.Request, sink *Sink) {
+// serveFLV sends the stream to one viewer; delay paces it (see liveQueue).
+func serveFLV(w http.ResponseWriter, r *http.Request, sink *Sink, delay time.Duration) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		http.Error(w, "streaming not supported", http.StatusInternalServerError)
 		return
 	}
-	client := "HTTP viewer " + r.RemoteAddr
-	queue, ok := sink.AddClient(client)
+	client := "HTTP viewer " + r.RemoteAddr + " " + r.URL.Path
+	queue, ok := sink.AddClient(client, delay)
 	if !ok {
 		http.Error(w, "no stream in progress", http.StatusServiceUnavailable)
 		return

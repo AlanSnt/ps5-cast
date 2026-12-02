@@ -24,6 +24,10 @@ import (
 	"time"
 )
 
+// maxStreamBuffer keeps what a /stream.flv viewer holds under maxQueueBytes,
+// even at the highest bitrate the PS5 sends.
+const maxStreamBuffer = 10 * time.Second
+
 // version is replaced by the git tag in release builds (-X main.version).
 var version = "dev"
 
@@ -38,10 +42,14 @@ func main() {
 		probe443  = flag.Bool("probe443", true, "listen on :443 to detect an RTMPS attempt (cannot be intercepted)")
 		httpAddr  = flag.String("http", ":8080", "address of the web page and HTTP-FLV stream (empty = disabled)")
 		openFlag  = flag.String("open", "auto", "open the page in the browser: auto (if no mpv/ffplay) | always | never")
+		streamBuf = flag.Duration("stream-buffer", time.Second, "how late /stream.flv (OBS) runs, to absorb the network's hiccups without cutting the picture")
 		debugFlag = flag.Bool("debug", false, "write the debug log from the start (d + Enter turns it on or off while ps5cast runs)")
 	)
 	flag.Parse()
 	log.SetFlags(log.Ltime)
+	if *streamBuf <= 0 || *streamBuf > maxStreamBuffer {
+		log.Fatalf("-stream-buffer must be more than 0 and at most %s, got %s", maxStreamBuffer, *streamBuf)
+	}
 
 	ip, err := localIP(*ipFlag)
 	if err != nil {
@@ -86,7 +94,7 @@ func main() {
 
 	var localURL, lanURL string
 	if *httpAddr != "" {
-		httpSrv, bound, err := StartHTTP(*httpAddr, sink)
+		httpSrv, bound, err := StartHTTP(*httpAddr, sink, *streamBuf)
 		if err != nil {
 			log.Fatalf("HTTP: %v (change the port with -http :8081)", err)
 		}
@@ -136,7 +144,7 @@ func banner(ip net.IP, playerName, localURL, lanURL string) string {
 		if streamURL == "" {
 			streamURL = localURL
 		}
-		view += fmt.Sprintf("\n  OBS / VLC : %s/live.flv\n", streamURL)
+		view += fmt.Sprintf("\n  OBS       : %s/stream.flv\n  VLC       : %s/live.flv\n", streamURL, streamURL)
 	}
 	return fmt.Sprintf(`
   ps5cast %s — ready

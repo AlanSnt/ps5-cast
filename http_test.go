@@ -29,7 +29,7 @@ func liveSink(t *testing.T) *Sink {
 func flvServer(t *testing.T, sink *Sink) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		serveFLV(w, r, sink)
+		serveFLV(w, r, sink, 0)
 	}))
 	t.Cleanup(srv.Close)
 	return srv
@@ -61,7 +61,7 @@ func TestStalledViewerIsReleased(t *testing.T) {
 	released := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer close(released)
-		serveFLV(w, r, sink)
+		serveFLV(w, r, sink, 0)
 	}))
 	t.Cleanup(srv.Close)
 
@@ -90,7 +90,7 @@ func TestStalledViewerIsReleased(t *testing.T) {
 // A DNS-rebinding page reaches the server through its own domain name: only
 // requests addressed to localhost or to an IP address may be served.
 func TestOnlyLocalhostAndIPHostsAreServed(t *testing.T) {
-	srv, bound, err := StartHTTP("127.0.0.1:0", NewSink("none", ""))
+	srv, bound, err := StartHTTP("127.0.0.1:0", NewSink("none", ""), time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestOnlyLocalhostAndIPHostsAreServed(t *testing.T) {
 // A browser always sends a Host header, so a request without one cannot come
 // from a rebinding page: old HTTP/1.0 clients keep working.
 func TestRequestWithoutHostIsServed(t *testing.T) {
-	srv, bound, err := StartHTTP("127.0.0.1:0", NewSink("none", ""))
+	srv, bound, err := StartHTTP("127.0.0.1:0", NewSink("none", ""), time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestRequestWithoutHostIsServed(t *testing.T) {
 
 // OBS and VLC never show the body of a 403: the console must say why.
 func TestRefusedHostIsLoggedOnce(t *testing.T) {
-	srv, bound, err := StartHTTP("127.0.0.1:0", NewSink("none", ""))
+	srv, bound, err := StartHTTP("127.0.0.1:0", NewSink("none", ""), time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,5 +213,42 @@ func TestViewerJoiningMidStreamGetsADecodableStream(t *testing.T) {
 	}
 	if !bytes.Equal(got, want.Bytes()) {
 		t.Errorf("the viewer got %d bytes that are not the header, the configuration and the keyframe", len(got))
+	}
+}
+
+// /stream.flv sends the decoder configuration at once, and each frame only
+// once the stream buffer has passed.
+func TestStreamViewerGetsFramesAfterTheBuffer(t *testing.T) {
+	const buffer = 200 * time.Millisecond
+	sink := liveSink(t)
+	srv, bound, err := StartHTTP("127.0.0.1:0", sink, buffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { srv.Close() })
+	config := []byte{0x17, 0, 0, 0, 0, 0xC0}
+	sink.Write(tagVideo, 0, config)
+
+	resp, err := http.Get("http://" + bound.String() + "/stream.flv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var head bytes.Buffer
+	stream := bufio.NewWriter(&head)
+	stream.Write(flvHeader)
+	encodeTag(stream, flvTag{tagVideo, 0, config})
+	stream.Flush()
+	if _, err := io.ReadFull(resp.Body, make([]byte, head.Len())); err != nil {
+		t.Fatalf("the header and the configuration did not come at once: %v", err)
+	}
+
+	sent := time.Now()
+	sink.Write(tagVideo, 5000, keyframe)
+	if _, err := io.ReadFull(resp.Body, make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if waited := time.Since(sent); waited < buffer || waited > buffer+time.Second {
+		t.Errorf("the keyframe came %s after it arrived, want about %s", waited, buffer)
 	}
 }

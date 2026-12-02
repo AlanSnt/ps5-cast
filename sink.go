@@ -200,14 +200,15 @@ func (s *Sink) PlayerPID() int {
 }
 
 // AddClient attaches an extra reader (HTTP client) to the current stream and
-// returns the queue it reads the stream from. The name is for the console.
-func (s *Sink) AddClient(name string) (*liveQueue, bool) {
+// returns the queue it reads the stream from. The name is for the console;
+// delay paces the reader (see liveQueue), 0 makes it a live reader.
+func (s *Sink) AddClient(name string, delay time.Duration) (*liveQueue, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.active {
 		return nil, false
 	}
-	queue := newLiveQueue(name)
+	queue := newLiveQueue(name, delay)
 	o := &output{dst: queue}
 	s.clients[queue] = o
 	s.primeLocked(o)
@@ -258,6 +259,9 @@ func (s *Sink) Write(kind byte, ts uint32, data []byte) {
 	}
 	for queue, o := range s.clients {
 		s.writeTo(o, tag)
+		if errors.Is(o.err, errSlowClient) {
+			log.Printf("%s stopped reading the stream: disconnected", queue.reader)
+		}
 		if o.err != nil {
 			s.dropClientLocked(queue) // client too slow or gone: drop it
 		}
@@ -338,7 +342,7 @@ func (s *Sink) closeOutput(p **output) error {
 // goroutine: a player that stops reading (paused, frozen) never blocks the
 // sink and every other output with it.
 func newPlayerOutput(stdin io.WriteCloser, cmd *exec.Cmd) *output {
-	queue := newLiveQueue("the player")
+	queue := newLiveQueue("the player", 0)
 	go func() {
 		defer stdin.Close() // EOF → the player exits on its own
 		defer queue.Close() // window closed: the next sink write fails and drops the output
