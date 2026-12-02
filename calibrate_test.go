@@ -179,17 +179,26 @@ func waitFor(t *testing.T, c *calibrator, state string) calibrationStatus {
 	return calibrationStatus{}
 }
 
+func (c *calibrator) hasOBS() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.obs != nil
+}
+
 func connectedCalibrator(t *testing.T, c *calibrator) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	go c.connected(ctx, &obsClient{closed: make(chan struct{})})
 	deadline := time.Now().Add(5 * time.Second)
-	for c.start() == errCalibrationNoOBS {
+	for !c.hasOBS() {
 		if time.Now().After(deadline) {
 			t.Fatal("the calibrator never saw OBS connected")
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+	if err := c.start(); err != nil {
+		t.Fatal(err)
 	}
 }
 
