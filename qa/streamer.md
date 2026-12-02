@@ -31,3 +31,10 @@ Automated scenarios run with `go test -race ./...`. End-to-end scenarios publish
 | OBS-13 | Test | `-obs` set to `auto`, `off`, `host:port`, empty, `OFF`, a host without a port | Only the first three are accepted |
 | OBS-9 | End-to-end | Start ps5cast without OBS for 12 s, then with `-obs off` | One "OBS not reachable at 127.0.0.1:4455" line; nothing about OBS with `-obs off` |
 | OBS-10 | Manual | OBS 30+ on the same PC, WebSocket server on with a password; start ps5cast, then close and reopen OBS | "OBS connected", then "OBS disconnected", then "OBS connected" again, without any setting |
+| SRC-1 | Test | Connect to an OBS without the PS5 source | "PS5 (ps5cast)" is created as a Media Source in the current scene, reading `/stream.flv` with no buffering, a 1 s reconnect, no restart or close on scene changes, and GPU decoding |
+| SRC-7 | Test | The same in Studio Mode | Created in the preview scene, not on air |
+| SRC-2 | Test | The same with an obs-websocket that only sends `currentProgramSceneName` | Created in that scene |
+| SRC-3 | Test | Connect twice to an OBS that already has the source, pointing to an old URL, with a color range set and GPU decoding turned off by the user | Never created; its URL and latency settings are set again; the user's settings stay |
+| SRC-4 | Test | OBS has no current scene, or already has a Browser source named "PS5 (ps5cast)" | An error naming the problem; nothing is created or changed |
+| SRC-5 | Test | URL given to OBS with `-obs auto`, `127.0.0.1:4455`, `localhost:4460`, another PC, another PC with a loopback-only web server, `-http ""` | `http://127.0.0.1:…` for the first three, the LAN address, none, none |
+| SRC-6 | Manual | OBS 30+ on the same PC, during a real PS5 broadcast | The source appears and shows the game; moving it to another scene then reconnecting ps5cast leaves it where it is |

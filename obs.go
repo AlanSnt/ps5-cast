@@ -28,6 +28,8 @@ const (
 	opResponse   = 7
 
 	obsDefaultPort = 4455
+
+	obsResourceNotFound = 600 // a request status code
 )
 
 var (
@@ -189,6 +191,17 @@ func (c *obsClient) read() {
 	}
 }
 
+// obsRequestError is a request OBS answered with a failure.
+type obsRequestError struct {
+	request string
+	code    int
+	comment string
+}
+
+func (e *obsRequestError) Error() string {
+	return fmt.Sprintf("OBS %s: %s (code %d)", e.request, e.comment, e.code)
+}
+
 // call sends one request to OBS and decodes its answer into out (nil skips it).
 func (c *obsClient) call(ctx context.Context, requestType string, data, out any) error {
 	answer := make(chan obsResponse, 1)
@@ -210,7 +223,7 @@ func (c *obsClient) call(ctx context.Context, requestType string, data, out any)
 	case response := <-answer:
 		status := response.RequestStatus
 		if !status.Result {
-			return fmt.Errorf("OBS %s: %s (code %d)", requestType, status.Comment, status.Code)
+			return &obsRequestError{request: requestType, code: status.Code, comment: status.Comment}
 		}
 		if out == nil || len(response.ResponseData) == 0 {
 			return nil

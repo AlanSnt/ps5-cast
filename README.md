@@ -63,7 +63,7 @@ Web page: click = enable sound (the browser starts muted), **f** fullscreen, **m
 Console: **Enter** restarts the mpv window, **d** then Enter turns the [debug log](#debug-log) on or off, **Ctrl+C** quits.
 
 ### OBS / VLC
-- OBS: Sources → **Media Source** → uncheck "Local File" → Input: `http://<pc-ip>:8080/stream.flv`.
+- OBS: once connected (see [below](#connection-to-obs)), ps5cast adds a **"PS5 (ps5cast)"** Media Source to the current scene, reading `/stream.flv`. In Studio Mode it goes to the preview scene, not on air. Move it, resize it, put it in other scenes, change its other settings: at every connection ps5cast only points it at the stream again and sets the few settings that keep its latency steady (no network buffering, reconnect after 1 s, never restarted or closed when the scene changes); it never adds it twice. Deleted, it comes back at the next connection: pass `-obs off` to keep your own source instead. Without the connection, add it by hand: Sources → **Media Source** → uncheck "Local File" → Input: `http://<pc-ip>:8080/stream.flv`.
 - VLC: Media → Open Network Stream → `http://<pc-ip>:8080/live.flv`.
 
 The two addresses carry the same stream, sent two ways:
@@ -76,7 +76,7 @@ The two addresses carry the same stream, sent two ways:
 #### Connection to OBS
 ps5cast connects to OBS through its WebSocket server (OBS 30 or later; with OBS 28 or 29, set `PS5CAST_OBS_PASSWORD` as for another PC), to set it up for you:
 1. In OBS: Tools → **WebSocket Server Settings** → check **Enable WebSocket server**.
-2. That is all when OBS runs on the same PC: ps5cast reads the port and the password from OBS's own settings, and the console says "OBS connected". Started before OBS, ps5cast connects once OBS is there.
+2. That is all when OBS runs on the same PC: ps5cast reads the port and the password from OBS's own settings, the console says "OBS connected", and the PS5 source appears in the current scene. Started before OBS, ps5cast connects once OBS is there.
 3. OBS on another PC: start ps5cast with `-obs <obs-pc-ip>:4455` and put the password shown in OBS (Show Connect Info) in the `PS5CAST_OBS_PASSWORD` environment variable. ps5cast never takes it as an option, where other programs could read it, and never writes it anywhere.
 
 To stream from OBS, use `/stream.flv`: since its latency does not move, the PC microphone and the webcam can be delayed by the same amount to stay in sync with the game.
@@ -143,6 +143,8 @@ The page in the browser does not report its own playback: with it, the `reader` 
 - **"attempts a TLS connection on :443" message**: the PS5 is trying RTMPS (encrypted), which cannot be intercepted. The domain logged just before must not be redirected: pass `-spoof` with the list of domains without that one.
 - **"… stopped reading the stream: disconnected" message**: a viewer (often OBS) took nothing while 32 MB of stream piled up: OBS frozen, or its source hidden with "Close file when inactive". It reconnects on its own once it reads again.
 - **"OBS not reachable at …" message**: OBS is closed, or its WebSocket server is off (Tools → WebSocket Server Settings). ps5cast keeps trying every 5 seconds without repeating the message; pass `-obs off` if you do not use OBS.
+- **"OBS: cannot set up the PS5 source" message**: OBS refused to create or update the source; the reason follows. "OBS already has a … named" means another kind of source took the name "PS5 (ps5cast)": rename it.
+- **"OBS: it cannot reach the web server" message**: OBS is on another PC while the web page is off (`-http ""`) or listens on loopback only (`-http 127.0.0.1:…`): start ps5cast with `-http :8080`.
 - **"OBS … refused the password" message**: set `PS5CAST_OBS_PASSWORD` to the password shown in OBS → Tools → WebSocket Server Settings → Show Connect Info.
 - **"host not allowed" (403) on the web page or in OBS**: open it with `localhost` or the PC's IP address. The console prints the refused name. A machine name such as `my-pc.local` is refused on purpose: it is what stops another website from reading the stream through DNS rebinding.
 - **Nothing at all**: check the PC's firewall (inbound ports 53 UDP/TCP and 1935 TCP; private profile on Windows).
