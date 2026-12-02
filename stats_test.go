@@ -98,7 +98,7 @@ func TestStreamStatsStartAgainAfterEachReport(t *testing.T) {
 }
 
 func TestQueueDescribesWhatTheReaderHasNotRead(t *testing.T) {
-	queue := newLiveQueue("the player")
+	queue := newLiveQueue("the player", 0)
 	for _, tag := range []flvTag{
 		{tagVideo, 0, videoConfig},
 		{tagVideo, 1000, picture(true, 1)},
@@ -132,7 +132,7 @@ func TestSinkReportsTheStreamAndItsReaders(t *testing.T) {
 	sink.BeginStream()
 	t.Cleanup(sink.Close)
 	for _, viewer := range []string{"HTTP viewer 10.0.0.9:5000", "HTTP viewer 10.0.0.2:5000"} {
-		if _, ok := sink.AddClient(viewer); !ok {
+		if _, ok := sink.AddClient(viewer, 0); !ok {
 			t.Fatalf("%s was refused", viewer)
 		}
 	}

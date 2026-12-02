@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"log"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 var (
@@ -134,7 +136,7 @@ func TestLiveReaderAfterAStall(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			sink := liveSink(t)
 			sink.Write(tagVideo, 0, videoConfig)
-			reader, ok := sink.AddClient("viewer")
+			reader, ok := sink.AddClient("viewer", 0)
 			if !ok {
 				t.Fatal("AddClient refused a reader during a stream")
 			}
@@ -163,7 +165,7 @@ func consoleDuring(t *testing.T) *bytes.Buffer {
 // at all (a paused or frozen window), it says so once and stays quiet.
 func TestReaderThatStopsReadingIsReportedOnce(t *testing.T) {
 	sink := liveSink(t)
-	reader, _ := sink.AddClient("the window")
+	reader, _ := sink.AddClient("the window", 0)
 	logged := consoleDuring(t)
 
 	sink.Write(tagVideo, 0, picture(true, 1))
@@ -186,7 +188,7 @@ func TestReaderThatStopsReadingIsReportedOnce(t *testing.T) {
 // keyframe: the console must not get a line each time.
 func TestReaderOftenBehindDoesNotFloodTheConsole(t *testing.T) {
 	sink := liveSink(t)
-	reader, _ := sink.AddClient("the window")
+	reader, _ := sink.AddClient("the window", 0)
 	logged := consoleDuring(t)
 
 	for ts := uint32(0); ts <= 8000; ts += 2000 {
@@ -207,7 +209,7 @@ func TestReaderOftenBehindDoesNotFloodTheConsole(t *testing.T) {
 // long the stream lasts.
 func TestLiveReaderThatKeepsUpLosesNothing(t *testing.T) {
 	sink := liveSink(t)
-	reader, _ := sink.AddClient("viewer")
+	reader, _ := sink.AddClient("viewer", 0)
 
 	var got, want []flvTag
 	for ts := uint32(0); ts < 10*maxLiveLag; ts += 100 {
@@ -218,5 +220,167 @@ func TestLiveReaderThatKeepsUpLosesNothing(t *testing.T) {
 
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("the reader got\n%v\nwant\n%v", got, want)
+	}
+}
+
+// fakeClock is a clock that only moves when the test says so.
+type fakeClock struct{ at time.Time }
+
+func (c *fakeClock) now() time.Time           { return c.at }
+func (c *fakeClock) advance(by time.Duration) { c.at = c.at.Add(by) }
+
+// streamReader joins a stream as a paced reader with the given delay, on a
+// clock the test moves.
+func streamReader(t *testing.T, delay time.Duration) (*Sink, *liveQueue, *fakeClock) {
+	t.Helper()
+	sink := liveSink(t)
+	sink.Write(tagVideo, 0, videoConfig)
+	clock := &fakeClock{at: time.Unix(1000, 0)}
+	reader, ok := sink.AddClient("OBS", delay)
+	if !ok {
+		t.Fatal("AddClient refused a reader during a stream")
+	}
+	reader.clock = clock.now
+	return sink, reader, clock
+}
+
+// A paced reader gets each frame exactly delay after the fastest trip, so
+// the latency OBS sees does not change.
+func TestStreamReaderGetsEachFrameAfterTheDelay(t *testing.T) {
+	sink, reader, clock := streamReader(t, time.Second)
+	if got := readAll(reader); !reflect.DeepEqual(got, []flvTag{{tagVideo, 0, videoConfig}}) {
+		t.Fatalf("before any frame, the reader got %v, want the decoder configuration at once", got)
+	}
+
+	sink.Write(tagVideo, 5000, picture(true, 1))
+	clock.advance(999 * time.Millisecond)
+	if got := readAll(reader); got != nil {
+		t.Fatalf("1 ms before the delay, the reader got %v", got)
+	}
+	clock.advance(time.Millisecond)
+	if got := readAll(reader); !reflect.DeepEqual(got, []flvTag{{tagVideo, 0, picture(true, 1)}}) {
+		t.Fatalf("at the delay, the reader got %v", got)
+	}
+}
+
+// A frame that arrives later than the delay goes out at once, and does not
+// push the frames after it back: they keep their schedule.
+func TestStreamReaderAbsorbsALateFrame(t *testing.T) {
+	sink, reader, clock := streamReader(t, time.Second)
+	readAll(reader)
+	start := clock.at
+	arrive := func(at time.Duration, ts uint32, mark byte) {
+		clock.at = start.Add(at)
+		sink.Write(tagVideo, ts, picture(mark == 1, mark))
+	}
+
+	arrive(0, 0, 1)
+	arrive(1500*time.Millisecond, 100, 2) // 1.4 s late: more than the delay
+	if got := readAll(reader); len(got) != 2 {
+		t.Fatalf("1.5 s in, the reader got %v, want both frames", got)
+	}
+
+	arrive(2000*time.Millisecond, 2000, 3)
+	clock.at = start.Add(2999 * time.Millisecond)
+	if got := readAll(reader); got != nil {
+		t.Fatalf("a frame on time went out early, after a late one: %v", got)
+	}
+	clock.at = start.Add(3000 * time.Millisecond)
+	if got := readAll(reader); len(got) != 1 {
+		t.Fatalf("the frame on time did not go out on schedule: %v", got)
+	}
+}
+
+// Unlike a live reader, a paced reader that reads nothing for a while loses
+// no frame: it gets them all, in order, with their own timestamps.
+func TestStreamReaderNeverDropsFrames(t *testing.T) {
+	sink, reader, clock := streamReader(t, time.Second)
+	readAll(reader)
+
+	var want []flvTag
+	for ts := uint32(0); ts <= 3000; ts += 500 {
+		sink.Write(tagVideo, ts, picture(ts%1000 == 0, byte(ts/500)))
+		want = append(want, flvTag{tagVideo, ts, picture(ts%1000 == 0, byte(ts/500))})
+	}
+	clock.advance(time.Hour)
+
+	if got := readAll(reader); !reflect.DeepEqual(got, want) {
+		t.Errorf("the reader got\n%v\nwant\n%v", got, want)
+	}
+}
+
+// dueAfter checks that the reader gets one frame at exactly at, not before.
+func dueAfter(t *testing.T, reader *liveQueue, clock *fakeClock, at time.Time) {
+	t.Helper()
+	clock.at = at.Add(-time.Millisecond)
+	if got := readAll(reader); got != nil {
+		t.Fatalf("a frame went out early: %v", got)
+	}
+	clock.at = at
+	if got := readAll(reader); len(got) != 1 {
+		t.Fatalf("the frame did not go out on schedule: %v", got)
+	}
+}
+
+// When the first frame was slowed down, the schedule moves to the first
+// faster trip: the delay is counted from the fastest trip.
+func TestStreamReaderCountsFromTheFastestTrip(t *testing.T) {
+	sink, reader, clock := streamReader(t, time.Second)
+	readAll(reader)
+	start := clock.at
+
+	clock.at = start.Add(500 * time.Millisecond)
+	sink.Write(tagVideo, 0, picture(true, 1)) // 500 ms slower than the next one
+	clock.at = start.Add(1000 * time.Millisecond)
+	sink.Write(tagVideo, 1000, picture(false, 2))
+	clock.at = start.Add(1500 * time.Millisecond)
+	readAll(reader) // the slow first frame, due on its own trip
+
+	dueAfter(t, reader, clock, start.Add(2000*time.Millisecond))
+}
+
+// The PS5's clock and the PC's never run at exactly the same speed. When the
+// trips get longer for good, the schedule follows within two tripWindows,
+// instead of eating the delay until frames go out irregularly. Within that
+// time, the fastest trip still holds.
+func TestStreamReaderFollowsClockDrift(t *testing.T) {
+	sink, reader, clock := streamReader(t, time.Second)
+	readAll(reader)
+	start := clock.at
+	sink.Write(tagVideo, 0, picture(true, 1))
+	clock.advance(time.Second)
+	readAll(reader)
+
+	for _, step := range []struct {
+		arrival, due time.Duration
+	}{
+		{tripWindow + time.Second, tripWindow + time.Second},         // 1 s slower: the first trip still counts
+		{2*tripWindow + 2*time.Second, 2*tripWindow + 3*time.Second}, // the first trip is forgotten
+	} {
+		clock.at = start.Add(step.arrival)
+		ts := uint32((step.arrival - time.Second).Milliseconds())
+		sink.Write(tagVideo, ts, picture(true, 2))
+		dueAfter(t, reader, clock, start.Add(step.due))
+	}
+}
+
+// When the broadcast ends, a paced reader still gets the frames its buffer
+// holds, on schedule: the last second of the stream is not cut.
+func TestStreamReaderGetsItsBufferWhenTheStreamEnds(t *testing.T) {
+	queue := newLiveQueue("OBS", 50*time.Millisecond)
+	queue.writeTag(flvTag{tagVideo, 0, picture(true, 1)})
+	queue.Close()
+
+	var got bytes.Buffer
+	if err := queue.copyTo(&got, nil); err != nil {
+		t.Fatal(err)
+	}
+	var want bytes.Buffer
+	stream := bufio.NewWriter(&want)
+	stream.Write(flvHeader)
+	encodeTag(stream, flvTag{tagVideo, 0, picture(true, 1)})
+	stream.Flush()
+	if !bytes.Equal(got.Bytes(), want.Bytes()) {
+		t.Errorf("the reader got %d bytes, want the header and the frame (%d bytes)", got.Len(), want.Len())
 	}
 }
