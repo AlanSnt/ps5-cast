@@ -48,6 +48,9 @@ func main() {
 	)
 	flag.Parse()
 	log.SetFlags(log.Ltime)
+	if err := checkOBSOption(*obsFlag); err != nil {
+		log.Fatal(err)
+	}
 	if *streamBuf <= 0 || *streamBuf > maxStreamBuffer {
 		log.Fatalf("-stream-buffer must be more than 0 and at most %s, got %s", maxStreamBuffer, *streamBuf)
 	}
