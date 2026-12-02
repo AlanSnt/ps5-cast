@@ -62,6 +62,8 @@ type calibrator struct {
 	streamBuffer time.Duration
 	// measure replaces listening to OBS, in tests.
 	measure func(context.Context, *obsClient) (time.Duration, error)
+	// apply hands a new result to OBS; nil leaves OBS alone.
+	apply func(context.Context, *obsClient, syncDelay)
 
 	mu      sync.Mutex
 	obs     *obsClient // nil while OBS is not connected
@@ -163,8 +165,11 @@ func (c *calibrator) run(ctx context.Context, obs *obsClient) {
 		c.fail(err)
 		return
 	}
-	c.set(calibrationStatus{State: "done", LatencyMs: latency.Milliseconds()})
 	log.Printf("Calibration: the PS5 reaches OBS %d ms after the PC microphone (saved)", latency.Milliseconds())
+	if c.apply != nil {
+		c.apply(ctx, obs, c.syncDelay())
+	}
+	c.set(calibrationStatus{State: "done", LatencyMs: latency.Milliseconds()})
 }
 
 func (c *calibrator) listen(ctx context.Context, obs *obsClient) (time.Duration, error) {

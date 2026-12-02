@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"testing"
 	"time"
 )
@@ -377,5 +378,35 @@ func TestSavedStreamBufferZeroOrNegative(t *testing.T) {
 	}
 	if got := c.syncDelay(); got.Measured {
 		t.Errorf("a negative saved buffer was used: %+v", got)
+	}
+}
+
+// A calibration that succeeds is applied to OBS at once; one that fails
+// leaves OBS as it was.
+func TestCalibrationAppliesItsResult(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		measure time.Duration
+		err     error
+		want    []int64
+	}{
+		{"success", 790 * time.Millisecond, nil, []int64{790}},
+		{"failure", 0, errNoClapOnPC, nil},
+	} {
+		c, _ := fastCalibration(t, func(context.Context, *obsClient) (time.Duration, error) { return tc.measure, tc.err })
+		applied := make(chan int64, 1)
+		c.apply = func(_ context.Context, _ *obsClient, delay syncDelay) { applied <- delay.Ms }
+		connectedCalibrator(t, c)
+		waitFor(t, c, map[bool]string{true: "done", false: "failed"}[tc.err == nil])
+
+		var got []int64
+		select {
+		case ms := <-applied:
+			got = append(got, ms)
+		case <-time.After(100 * time.Millisecond):
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: applied %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

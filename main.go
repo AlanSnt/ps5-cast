@@ -97,7 +97,7 @@ func main() {
 	}
 
 	configDir, _ := os.UserConfigDir() // OBS's settings and the saved latency; none: defaults, nothing saved
-	calib := &calibrator{configDir: configDir}
+	calib := &calibrator{configDir: configDir, apply: syncOBS}
 	var localURL, lanURL string
 	if *httpAddr != "" {
 		httpSrv, bound, err := StartHTTP(*httpAddr, sink, *streamBuf, calib)
@@ -121,7 +121,7 @@ func main() {
 			} else if err := setUpPS5Source(ctx, client, streamURL); err != nil {
 				log.Printf("OBS: cannot set up the PS5 source: %v", err)
 			} else {
-				log.Printf("OBS: the PS5 reaches it %s after the PC microphone", calib.syncDelay())
+				syncOBS(ctx, client, calib.syncDelay())
 			}
 			calib.connected(ctx, client)
 		})
