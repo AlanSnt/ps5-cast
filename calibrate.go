@@ -115,17 +115,12 @@ type obsMeter struct {
 // microphone and the PS5 source, by their peak before the volume fader, so
 // that a muted or lowered source still counts.
 func listenToMeters(ctx context.Context, obs *obsClient, listen time.Duration) ([]levelSample, error) {
-	var list struct {
-		Inputs []struct {
-			InputName string `json:"inputName"`
-			InputKind string `json:"inputKind"`
-		} `json:"inputs"`
-	}
-	if err := obs.call(ctx, "GetInputList", nil, &list); err != nil {
+	inputs, err := obsInputs(ctx, obs)
+	if err != nil {
 		return nil, err
 	}
 	mics := map[string]bool{}
-	for _, input := range list.Inputs {
+	for _, input := range inputs {
 		if slices.Contains(micKinds, input.InputKind) {
 			mics[input.InputName] = true
 		}
